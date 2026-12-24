@@ -1,0 +1,13 @@
+node_modules/
+lib/
+src-gen/
+plugins/
+generated/
+gen-webpack.config.js
+gen-webpack.node.config.js
+webpack.config.js
+webpack.node.config.js
+*.log
+esbuild.mjs
+gen-esbuild.browser.mjs
+gen-esbuild.node.mjs

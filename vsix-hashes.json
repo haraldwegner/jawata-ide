@@ -1,0 +1,13 @@
+{
+  "source": "local build of jawata-chat at 88a7a47451d51de71b764f7a94016738cdb4d5fe (plan P16: a local build is hashed first, until Release A2 publishes the release files)",
+  "vsix": {
+    "jawata-chat": {
+      "file": "jawata-chat-0.2.31.vsix",
+      "sha256": "6187c7d41de4bfe15a332ef220eab3320f4be0d81275f268562b89e7d93d9359"
+    },
+    "jawata-java": {
+      "file": "jawata-java-0.2.31.vsix",
+      "sha256": "b4bd95283fe064a327405d499c0240c6446f94cb0a678bffccea9707bbf80ed1"
+    }
+  }
+}
