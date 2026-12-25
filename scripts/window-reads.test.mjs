@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  expectedExtensionNames, missingNames, aboutShowsName, controlTitle, presentLabels, verdict,
+  expectedExtensionNames, missingNames, aboutShowsName, controlTitle, presentLabels, verdict, appFailureBlock,
 } from './window-reads.mjs';
 
 const ok = (name) => `READ ${name}: ok`;
@@ -100,4 +100,29 @@ test('verdict fails with READ extensions: FAIL naming the missing name when an e
   const result = verdict(reading);
   assert.equal(result.failed, true);
   assert.ok(result.lines.some((l) => l.startsWith('READ extensions: FAIL') && l.includes('jawata Java')), result.lines.join('\n'));
+});
+
+test('appFailureBlock gives the last 40 log lines after the exit code status, prefixed app: , for a 100-line log', () => {
+  const text = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+  const block = appFailureBlock(1, null, text);
+  assert.equal(block.length, 41);
+  assert.equal(block[0], 'app status: exit code 1');
+  assert.deepStrictEqual(block.slice(1), Array.from({ length: 40 }, (_, i) => `app: line ${61 + i}`));
+});
+
+test('appFailureBlock names the signal when the app ended by one and has no exit code', () => {
+  assert.equal(appFailureBlock(null, 'SIGSEGV', '')[0], 'app status: signal SIGSEGV');
+});
+
+test('appFailureBlock says still running when neither exit code nor signal is given', () => {
+  assert.equal(appFailureBlock(null, null, '')[0], 'app status: still running');
+});
+
+test('appFailureBlock gives exit code 0 as an exit code, not as still running', () => {
+  assert.equal(appFailureBlock(0, null, '')[0], 'app status: exit code 0');
+});
+
+test('appFailureBlock prefixes each line of a short log, and a log of no text gives only the status line', () => {
+  assert.deepStrictEqual(appFailureBlock(1, null, 'a\nb\nc\n'), ['app status: exit code 1', 'app: a', 'app: b', 'app: c']);
+  assert.deepStrictEqual(appFailureBlock(1, null, ''), ['app status: exit code 1']);
 });

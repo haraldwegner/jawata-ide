@@ -75,3 +75,13 @@ export function verdict(reading) {
 
   return { lines, failed };
 }
+
+// Answers the status line of a failed app start and the last 40 lines of its log, each prefixed with "app: ".
+export function appFailureBlock(exitCode, signal, logText) {
+  let status = 'app status: still running';
+  if (exitCode !== null) status = `app status: exit code ${exitCode}`;
+  else if (signal !== null) status = `app status: signal ${signal}`;
+  const text = logText.endsWith('\n') ? logText.slice(0, -1) : logText;
+  const lines = text === '' ? [] : text.split('\n');
+  return [status, ...lines.slice(-40).map((line) => `app: ${line}`)];
+}

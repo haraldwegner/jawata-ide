@@ -1,11 +1,11 @@
 // Window check (A3): starts the jawata-ide window and reads the extension list, About and the command palette.
 // Judges what it read with the pure functions of window-reads.mjs. Run with node. Not run in stage 9a.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  FORBIDDEN_PALETTE_LABELS, expectedExtensionNames, controlTitle, verdict,
+  FORBIDDEN_PALETTE_LABELS, expectedExtensionNames, controlTitle, verdict, appFailureBlock,
 } from './window-reads.mjs';
 
 // ---- Selectors, waits and key chords. Inferred from Theia's sources; settled at the first window run. ----
@@ -31,6 +31,7 @@ const WAIT = {
 const DEBUG_PORT = 9341;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const PROFILE = '/tmp/28l-ide-window-profile';
+const APP_LOG = '/tmp/28l-ide-window-home/app.log';
 const BUILTIN_QUERY = '@builtin';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -117,15 +118,26 @@ async function main() {
     return 2;
   }
 
+  mkdirSync(dirname(APP_LOG), { recursive: true });
+  const logFd = openSync(APP_LOG, 'w');
   const child = spawn(ELECTRON, [
     ROOT,
     `--remote-debugging-port=${DEBUG_PORT}`,
     `--user-data-dir=${PROFILE}`,
     '--no-sandbox',
-  ], { stdio: 'ignore' });
+  ], { stdio: ['ignore', logFd, logFd] });
+  closeSync(logFd);
+  let ended = null;
+  child.on('exit', (code, signal) => { ended = { code, signal }; });
 
   try {
-    await waitFor(jsonVersionAnswers, WAIT.debugPortMs, `${DEBUG_URL}/json/version`);
+    try {
+      await waitFor(async () => ended !== null || (await jsonVersionAnswers()), WAIT.debugPortMs, `${DEBUG_URL}/json/version`);
+      if (ended !== null) throw new Error(`the app ended before ${DEBUG_URL}/json/version answered`);
+    } catch (error) {
+      for (const line of appFailureBlock(ended ? ended.code : null, ended ? ended.signal : null, readFileSync(APP_LOG, 'utf8'))) console.log(line);
+      throw error;
+    }
     const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL });
     const [page] = await browser.pages();
     await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
