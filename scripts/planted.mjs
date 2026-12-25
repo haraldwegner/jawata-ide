@@ -4,7 +4,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BREAKS = ['hash', 'jawata', 'agpl', 'ai'];
+const BREAKS = ['hash', 'jawata', 'agpl', 'ai', 'ai-core', 'ai-workspace', 'ai-srcgen'];
 const brk = process.argv[2];
 
 if (!BREAKS.includes(brk)) {
@@ -47,6 +47,38 @@ const plant = {
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@theia/ai-planted-extra', version: '0.0.0', license: 'EPL-2.0' }, null, 2) + '\n');
     return () => rmSync(dir, { recursive: true, force: true });
   },
+  'ai-core'() {
+    const dir = join(root, 'node_modules', '@theia', 'ai-core');
+    const dirExisted = existsSync(dir);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@theia/ai-core', version: '0.0.0', license: 'EPL-2.0' }, null, 2) + '\n');
+    return () => (dirExisted ? rmSync(join(dir, 'package.json'), { force: true }) : rmSync(dir, { recursive: true, force: true }));
+  },
+  'ai-workspace'() {
+    const file = join(root, 'packages', 'plugin-ext', 'package.json');
+    const original = readFileSync(file, 'utf8');
+    const data = JSON.parse(original);
+    data.dependencies = { ...data.dependencies, '@theia/ai-core': '1.78.1' };
+    writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+    return () => writeFileSync(file, original);
+  },
+  'ai-srcgen'() {
+    const top = join(root, 'src-gen');
+    const dir = join(top, 'frontend');
+    const file = join(dir, 'index.js');
+    const createdTop = !existsSync(top);
+    const createdDir = !existsSync(dir);
+    const existed = existsSync(file);
+    const original = existed ? readFileSync(file, 'utf8') : null;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, "import('@theia/ai-core/x');\n");
+    return () => {
+      if (existed) writeFileSync(file, original);
+      else rmSync(file, { force: true });
+      if (createdDir) rmSync(dir, { recursive: true, force: true });
+      if (createdTop) rmSync(top, { recursive: true, force: true });
+    };
+  },
 };
 
 const runGuards = () => spawnSync(process.execPath, [join(root, 'scripts', 'guards.mjs')], { cwd: root, encoding: 'utf8', env: process.env });
@@ -64,7 +96,8 @@ let redOut = '';
 try {
   const red = runGuards();
   redOut = red.stdout + red.stderr;
-  redHeld = red.status === 1 && redOut.includes(`GUARD ${brk}: FAIL`);
+  const guard = brk.split('-')[0];
+  redHeld = red.status === 1 && redOut.includes(`GUARD ${guard}: FAIL`);
 } catch (e) {
   redOut = e.message;
 } finally {

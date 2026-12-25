@@ -1,0 +1,77 @@
+// Pure readers of the window check (A3): judge what the extension list, About and the command palette show.
+// Holds no file, network or window access; the driver (window-check.mjs) feeds it what it read.
+
+// The palette labels that must not appear in the window (the forbidden AI entries).
+export const FORBIDDEN_PALETTE_LABELS = ['AI: Add local MCP config...', 'Show AI Settings'];
+
+// Answers the names the Extensions view must show: each manifest's displayName, or its name when there is none.
+export function expectedExtensionNames(manifests) {
+  return manifests.map((m) => m.displayName || m.name);
+}
+
+// Answers which expected names are not equal to any shown line (trimmed, case-insensitive).
+export function missingNames(shownLines, expected) {
+  const shown = new Set(shownLines.map((l) => l.trim().toLowerCase()));
+  return expected.filter((name) => !shown.has(name.trim().toLowerCase()));
+}
+
+// Answers whether the first non-empty line of the About dialog text is the given name.
+export function aboutShowsName(dialogText, name) {
+  const first = dialogText.split('\n').map((l) => l.trim()).find((l) => l.length > 0);
+  return first === name;
+}
+
+// Answers the first command title of a manifest; throws when the manifest has no command.
+export function controlTitle(manifest) {
+  const commands = manifest?.contributes?.commands;
+  if (!Array.isArray(commands) || commands.length === 0) {
+    throw new Error('manifest has no command to take the control title from');
+  }
+  return commands[0].title;
+}
+
+// Answers which of the given labels equal some palette row (trimmed, case-sensitive).
+export function presentLabels(rows, labels) {
+  const shown = new Set(rows.map((r) => r.trim()));
+  return labels.filter((label) => shown.has(label.trim()));
+}
+
+// Answers the lines of the window verdict and whether any reading failed.
+export function verdict(reading) {
+  const lines = [];
+  let failed = false;
+
+  const missing = missingNames(reading.extensions.shown, reading.extensions.expected);
+  if (missing.length === 0) {
+    lines.push('READ extensions: ok');
+  } else {
+    failed = true;
+    lines.push(`READ extensions: FAIL missing ${missing.join(', ')}`);
+  }
+
+  if (aboutShowsName(reading.about.text, reading.about.name)) {
+    lines.push('READ about: ok');
+  } else {
+    failed = true;
+    lines.push(`READ about: FAIL ${reading.about.name} is not the first line of the About dialog`);
+  }
+
+  const reasons = [];
+  const control = reading.palette.control;
+  if (presentLabels(control.rows, [control.title]).length === 0) {
+    reasons.push(`control "${control.title}" not shown`);
+  }
+  for (const entry of reading.palette.forbidden) {
+    if (presentLabels(entry.rows, [entry.label]).length > 0) {
+      reasons.push(`forbidden ${entry.label} shown`);
+    }
+  }
+  if (reasons.length === 0) {
+    lines.push('READ palette: ok');
+  } else {
+    failed = true;
+    lines.push(`READ palette: FAIL ${reasons.join('; ')}`);
+  }
+
+  return { lines, failed };
+}

@@ -1,0 +1,157 @@
+// Window check (A3): starts the jawata-ide window and reads the extension list, About and the command palette.
+// Judges what it read with the pure functions of window-reads.mjs. Run with node. Not run in stage 9a.
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  FORBIDDEN_PALETTE_LABELS, expectedExtensionNames, controlTitle, verdict,
+} from './window-reads.mjs';
+
+// ---- Selectors, waits and key chords. Inferred from Theia's sources; settled at the first window run. ----
+const SEL = {
+  shell: '#theia-app-shell',
+  extSearch: '.theia-vsx-extensions-search-container input, .extensions-search-container input',
+  extRow: '.theia-vsx-extension, .vsx-extension-row',
+  aboutDialog: '.theia-aboutDialog',
+  paletteRow: '.quick-input-list .monaco-list-row',
+};
+const KEYS = {
+  openExtensions: ['Control', 'Shift', 'KeyX'],
+  palette: 'F1',
+  confirm: 'Enter',
+  close: 'Escape',
+};
+const WAIT = {
+  debugPortMs: 120000,
+  shellMs: 120000,
+  uiMs: 10000,
+  settleMs: 500,
+};
+const DEBUG_PORT = 9341;
+const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
+const PROFILE = '/tmp/28l-ide-window-profile';
+const BUILTIN_QUERY = '@builtin';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function readManifest(relPath) {
+  return JSON.parse(readFileSync(join(ROOT, relPath), 'utf8'));
+}
+
+async function importPuppeteer() {
+  try {
+    return await import('puppeteer-core');
+  } catch {
+    return null;
+  }
+}
+
+async function waitFor(check, ms, what) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await check()) return;
+    await sleep(WAIT.settleMs);
+  }
+  throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+}
+
+async function jsonVersionAnswers() {
+  try {
+    const response = await fetch(`${DEBUG_URL}/json/version`);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function readExtensions(page) {
+  await page.keyboard.down(KEYS.openExtensions[0]);
+  await page.keyboard.down(KEYS.openExtensions[1]);
+  await page.keyboard.press(KEYS.openExtensions[2]);
+  await page.keyboard.up(KEYS.openExtensions[1]);
+  await page.keyboard.up(KEYS.openExtensions[0]);
+  await page.waitForSelector(SEL.extSearch, { timeout: WAIT.uiMs });
+  await page.type(SEL.extSearch, BUILTIN_QUERY);
+  await sleep(WAIT.uiMs / 10);
+  const texts = await page.$$eval(SEL.extRow, (els) => els.map((e) => e.innerText));
+  return texts.flatMap((t) => t.split('\n')).map((l) => l.trim()).filter((l) => l.length > 0);
+}
+
+async function readAbout(page) {
+  await page.keyboard.press(KEYS.palette);
+  await page.keyboard.type('About');
+  await page.keyboard.press(KEYS.confirm);
+  await page.waitForSelector(SEL.aboutDialog, { timeout: WAIT.uiMs });
+  const text = await page.$eval(SEL.aboutDialog, (e) => e.innerText);
+  await page.keyboard.press(KEYS.close);
+  return text;
+}
+
+async function readPaletteRows(page, typed) {
+  await page.keyboard.press(KEYS.palette);
+  await page.keyboard.type(typed);
+  await sleep(WAIT.uiMs / 10);
+  const rows = await page.$$eval(SEL.paletteRow, (els) => els.map((e) => e.innerText.trim()));
+  await page.keyboard.press(KEYS.close);
+  return rows;
+}
+
+async function main() {
+  const chat = readManifest('plugins/jawata-chat/extension/package.json');
+  const java = readManifest('plugins/jawata-java/extension/package.json');
+  const applicationName = readManifest('package.json').theia.frontend.config.applicationName;
+  const expectedNames = expectedExtensionNames([chat, java]);
+  const control = controlTitle(java);
+
+  if (!existsSync(ELECTRON)) {
+    console.log(`window check: no Electron binary at ${ELECTRON}; run npm install first`);
+    return 2;
+  }
+  const puppeteer = await importPuppeteer();
+  if (!puppeteer) {
+    console.log('window check: puppeteer-core cannot be imported');
+    return 2;
+  }
+
+  const child = spawn(ELECTRON, [
+    ROOT,
+    `--remote-debugging-port=${DEBUG_PORT}`,
+    `--user-data-dir=${PROFILE}`,
+    '--no-sandbox',
+  ], { stdio: 'ignore' });
+
+  try {
+    await waitFor(jsonVersionAnswers, WAIT.debugPortMs, `${DEBUG_URL}/json/version`);
+    const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL });
+    const [page] = await browser.pages();
+    await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
+
+    const shown = await readExtensions(page);
+    const aboutText = await readAbout(page);
+    const forbidden = [];
+    for (const label of FORBIDDEN_PALETTE_LABELS) {
+      forbidden.push({ label, rows: await readPaletteRows(page, label) });
+    }
+    const controlRows = await readPaletteRows(page, control);
+
+    const result = verdict({
+      extensions: { shown, expected: expectedNames },
+      about: { text: aboutText, name: applicationName },
+      palette: { control: { title: control, rows: controlRows }, forbidden },
+    });
+    for (const line of result.lines) console.log(line);
+    await browser.disconnect();
+    return result.failed ? 1 : 0;
+  } finally {
+    child.kill();
+  }
+}
+
+main().then(
+  (code) => { process.exitCode = code; },
+  (error) => { console.log(`window check: ${error.message}`); process.exitCode = 1; },
+);

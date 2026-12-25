@@ -66,10 +66,10 @@ if (existsSync(nm)) {
   }
 }
 
-// ai: an allowlist of exactly three names. ai-core, ai-core-ui and ai-mcp come in through @theia/plugin-ext
-// (measurement 28l-m0-1), so they cannot be left out. The list is a stopgap: changing it is the person's
-// decision, and it is not a change to the plan's exit made here.
-const AI_ALLOW = ['ai-core', 'ai-core-ui', 'ai-mcp'];
+// ai: no @theia/ai-* package may be present, in node_modules, in any manifest of the root or of a workspace
+// package, in the lock or under src-gen/. plugin-ext is assembled without them (scripts/plugin-ext.mjs), so
+// this list stays empty; a name is allowed here only by a decision of the person.
+const AI_ALLOW = [];
 const aiFails = [];
 const theia = join(nm, '@theia');
 if (existsSync(theia)) {
@@ -86,6 +86,42 @@ for (const field of FIELDS) {
 for (const k of lockKeys) {
   const name = k.slice(k.lastIndexOf('node_modules/') + 'node_modules/'.length);
   if (aiNotAllowed(name)) aiFails.push(`package-lock names ${k}`);
+}
+
+// ai, workspace packages: each folder matching the root workspaces patterns (today packages/*).
+const wsPatterns = Array.isArray(pkg.workspaces) ? pkg.workspaces : (pkg.workspaces?.packages ?? []);
+const wsFolders = [];
+for (const pat of wsPatterns) {
+  if (pat.endsWith('/*')) {
+    const base = join(root, pat.slice(0, -2));
+    if (existsSync(base)) {
+      for (const e of readdirSync(base)) {
+        if (statSync(join(base, e)).isDirectory()) wsFolders.push(join(pat.slice(0, -2), e));
+      }
+    }
+  } else {
+    wsFolders.push(pat);
+  }
+}
+for (const folder of wsFolders) {
+  const p = join(root, folder, 'package.json');
+  if (!existsSync(p)) continue;
+  const m = readJson(p);
+  for (const field of FIELDS) {
+    for (const name of Object.keys(m[field] || {})) {
+      if (aiNotAllowed(name)) aiFails.push(`${folder}/package.json ${field} names ${name}`);
+    }
+  }
+}
+
+// ai, src-gen: no file under src-gen/ may contain the text @theia/ai-.
+const srcGen = join(root, 'src-gen');
+if (existsSync(srcGen)) {
+  for (const rel of readdirSync(srcGen, { recursive: true })) {
+    const full = join(srcGen, rel);
+    if (!statSync(full).isFile()) continue;
+    if (readFileSync(full, 'utf8').includes('@theia/ai-')) aiFails.push(`src-gen/${rel} contains @theia/ai-`);
+  }
 }
 
 const checks = [['hash', hashFails], ['jawata', jawataFails], ['agpl', agplFails], ['ai', aiFails]];

@@ -3,11 +3,17 @@
   "vsix": {
     "jawata-chat": {
       "file": "jawata-chat-0.2.31.vsix",
-      "sha256": "6187c7d41de4bfe15a332ef220eab3320f4be0d81275f268562b89e7d93d9359"
+      "sha256": "a0d64501f17c55a96a03ba12362cc8cb7e3a1cb1686a00cd1f8c6dd01cb03430"
     },
     "jawata-java": {
       "file": "jawata-java-0.2.31.vsix",
-      "sha256": "b4bd95283fe064a327405d499c0240c6446f94cb0a678bffccea9707bbf80ed1"
+      "sha256": "0b140a77c4c6b92f6ed42422def559dcb0a6a2ec8476c0c8711e78c87a450aa9"
+    }
+  },
+  "tarballs": {
+    "@theia/plugin-ext": {
+      "version": "1.78.1",
+      "sha256": "ca3b48db5d9a5108a6542f47907689b0022a66b653841da8594427c905d71576"
     }
   }
 }

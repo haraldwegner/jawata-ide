@@ -1,11 +1,11 @@
-// Composes the app: guards, the two VSIX unpacked into plugins/, the rival list, then Theia's build. Browser target only.
+// Composes the app: guards, the two VSIX unpacked into plugins/, the rival list, then Theia's build. Desktop (electron) app only.
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-const target = process.env.THEIA_TARGET ?? 'browser';
-if (target !== 'browser') {
-  console.log(`THEIA_TARGET=${target} is not supported: this build makes the browser target only (a browser-possible build is requirement R9, which is open)`);
-  process.exit(1);
+// The target check runs first, before any step: a refused target stops the build with its code.
+const targetCheck = spawnSync(process.execPath, [join(process.cwd(), 'scripts', 'target.mjs')], { stdio: 'inherit', env: process.env });
+if (targetCheck.status !== 0) {
+  process.exit(targetCheck.status ?? 1);
 }
 
 const root = process.cwd();
@@ -27,6 +27,6 @@ function run(step, command, args) {
 run(1, process.execPath, [join(root, 'scripts', 'guards.mjs')]);
 run(2, process.execPath, [join(root, 'scripts', 'unpack-vsix.mjs')]);
 run(3, process.execPath, [join(root, 'scripts', 'rivals.mjs')]);
-run(4, theia, ['rebuild:browser']);
+run(4, theia, ['rebuild:electron']);
 run(4, theia, ['build', '--mode', 'development']);
 process.exit(0);

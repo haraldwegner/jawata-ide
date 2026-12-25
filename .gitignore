@@ -1,5 +1,6 @@
 node_modules/
 lib/
+packages/plugin-ext/
 src-gen/
 plugins/
 generated/

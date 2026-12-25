@@ -5,7 +5,7 @@
   "license": "EPL-2.0",
   "description": "jawata-ide: Theia composed with jawata-chat and jawata-java built in",
   "theia": {
-    "target": "browser",
+    "target": "electron",
     "frontend": {
       "config": {
         "applicationName": "jawata-ide",
@@ -24,6 +24,9 @@
     }
   },
   "theiaPluginsDir": "plugins",
+  "workspaces": [
+    "packages/*"
+  ],
   "dependencies": {
     "@theia/bulk-edit": "1.78.1",
     "@theia/callhierarchy": "1.78.1",
@@ -34,6 +37,7 @@
     "@theia/dev-container": "1.78.1",
     "@theia/editor": "1.78.1",
     "@theia/editor-preview": "1.78.1",
+    "@theia/electron": "1.78.1",
     "@theia/external-api": "1.78.1",
     "@theia/file-search": "1.78.1",
     "@theia/filesystem": "1.78.1",
@@ -76,7 +80,8 @@
     "@theia/workspace": "1.78.1"
   },
   "devDependencies": {
-    "@theia/cli": "1.78.1"
+    "@theia/cli": "1.78.1",
+    "electron": "45.4.1"
   },
   "scripts": {
     "guards": "node scripts/guards.mjs",
