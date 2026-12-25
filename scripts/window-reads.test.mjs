@@ -141,13 +141,17 @@ test('electronLaunchArguments gives the application folder first, then the plugi
   );
 });
 
-test('pageChoice returns the index of the first url starting with http://127.0.0.1: when devtools and about pages come before it', () => {
+test('pageChoice returns the index of the first url that starts with file:// or http://127.0.0.1: when devtools and about pages come before it', () => {
   assert.equal(reads.pageChoice(['devtools://devtools/x', 'about:blank', 'http://127.0.0.1:3000/index.html']), 2);
 });
 
-test('pageChoice returns -1 for an empty array and for urls none of which starts with http://127.0.0.1:', () => {
+test('pageChoice returns -1 for an empty array and for urls none of which starts with file:// or http://127.0.0.1:', () => {
   assert.equal(reads.pageChoice([]), -1);
   assert.equal(reads.pageChoice(['devtools://devtools/x', 'about:blank']), -1);
+});
+
+test('pageChoice returns the index of the first url that starts with file://', () => {
+  assert.equal(reads.pageChoice(['devtools://devtools/x', 'file:///tmp/app/lib/frontend/index.html']), 1);
 });
 
 test('shellFailureBlock with two pages and no console lines gives the header and the two page lines and no last-messages line', () => {

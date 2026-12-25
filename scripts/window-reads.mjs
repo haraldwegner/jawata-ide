@@ -86,12 +86,12 @@ export function appFailureBlock(exitCode, signal, logText) {
   return [status, ...lines.slice(-40).map((line) => `app: ${line}`)];
 }
 
-// Answers the index of the first page whose url starts with http://127.0.0.1:, or -1 when none does.
+// Answers the index of the first page whose url starts with file:// or http://127.0.0.1:, or -1 when none does.
 export function pageChoice(urls) {
-  return urls.findIndex((url) => url.startsWith('http://127.0.0.1:'));
+  return urls.findIndex((url) => url.startsWith('file://') || url.startsWith('http://127.0.0.1:'));
 }
 
-// Answers the header of a missing shell, every page as \"page: <url> | <title>\", and when there are console lines the last 20 of them, prefixed \"console: \".
+// Answers the header of a missing shell, every page as "page: <url> | <title>", and when there are console lines the last 20 of them, prefixed "console: ".
 export function shellFailureBlock(pages, consoleLines) {
   const block = ['window check: shell not found; pages:', ...pages.map((p) => `page: ${p.url} | ${p.title}`)];
   if (consoleLines.length > 0) {
