@@ -140,3 +140,30 @@ test('electronLaunchArguments gives the application folder first, then the plugi
     ['/app', '--plugins=local-dir:plugins', '--remote-debugging-port=9341', '--user-data-dir=/p', '--no-sandbox'],
   );
 });
+
+test('pageChoice returns the index of the first url starting with http://127.0.0.1: when devtools and about pages come before it', () => {
+  assert.equal(reads.pageChoice(['devtools://devtools/x', 'about:blank', 'http://127.0.0.1:3000/index.html']), 2);
+});
+
+test('pageChoice returns -1 for an empty array and for urls none of which starts with http://127.0.0.1:', () => {
+  assert.equal(reads.pageChoice([]), -1);
+  assert.equal(reads.pageChoice(['devtools://devtools/x', 'about:blank']), -1);
+});
+
+test('shellFailureBlock with two pages and no console lines gives the header and the two page lines and no last-messages line', () => {
+  assert.deepStrictEqual(
+    reads.shellFailureBlock([{ url: 'about:blank', title: '' }, { url: 'http://127.0.0.1:3000/', title: 'jawata' }], []),
+    ['window check: shell not found; pages:', 'page: about:blank | ', 'page: http://127.0.0.1:3000/ | jawata'],
+  );
+});
+
+test('shellFailureBlock with 25 console lines gives the header, the page lines, the last-messages line and exactly the last 20 lines prefixed console: ', () => {
+  const consoleLines = Array.from({ length: 25 }, (_, i) => `log ${i + 1}`);
+  const block = reads.shellFailureBlock([{ url: 'http://127.0.0.1:3000/', title: 'jawata' }], consoleLines);
+  assert.deepStrictEqual(block, [
+    'window check: shell not found; pages:',
+    'page: http://127.0.0.1:3000/ | jawata',
+    'window check: last page messages:',
+    ...Array.from({ length: 20 }, (_, i) => `console: log ${6 + i}`),
+  ]);
+});

@@ -86,6 +86,20 @@ export function appFailureBlock(exitCode, signal, logText) {
   return [status, ...lines.slice(-40).map((line) => `app: ${line}`)];
 }
 
+// Answers the index of the first page whose url starts with http://127.0.0.1:, or -1 when none does.
+export function pageChoice(urls) {
+  return urls.findIndex((url) => url.startsWith('http://127.0.0.1:'));
+}
+
+// Answers the header of a missing shell, every page as \"page: <url> | <title>\", and when there are console lines the last 20 of them, prefixed \"console: \".
+export function shellFailureBlock(pages, consoleLines) {
+  const block = ['window check: shell not found; pages:', ...pages.map((p) => `page: ${p.url} | ${p.title}`)];
+  if (consoleLines.length > 0) {
+    block.push('window check: last page messages:', ...consoleLines.slice(-20).map((line) => `console: ${line}`));
+  }
+  return block;
+}
+
 // Answers the arguments Electron is started with: the application folder first, then what `theia start` passes
 // (application-package-manager.js startElectron: [appPath, ...args], with --plugins=local-dir:plugins), then the three the window check needs.
 export function electronLaunchArguments(root, debugPort, profile) {

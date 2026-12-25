@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   FORBIDDEN_PALETTE_LABELS, expectedExtensionNames, controlTitle, verdict, appFailureBlock, electronLaunchArguments,
+  pageChoice, shellFailureBlock,
 } from './window-reads.mjs';
 
 // ---- Selectors, waits and key chords. Inferred from Theia's sources; settled at the first window run. ----
@@ -134,8 +135,27 @@ async function main() {
       throw error;
     }
     const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL });
-    const [page] = await browser.pages();
-    await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
+    const pages = await browser.pages();
+    const index = pageChoice(pages.map((p) => p.url()));
+    if (index === -1) {
+      const all = [];
+      for (const p of pages) all.push({ url: p.url(), title: await p.title() });
+      for (const line of shellFailureBlock(all, [])) console.log(line);
+      await browser.disconnect();
+      return 1;
+    }
+    const page = pages[index];
+    const consoleLines = [];
+    page.on('console', (msg) => consoleLines.push(`${msg.type()}: ${msg.text()}`));
+    page.on('pageerror', (error) => consoleLines.push(`pageerror: ${error.message}`));
+    try {
+      await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
+    } catch (error) {
+      const all = [];
+      for (const p of await browser.pages()) all.push({ url: p.url(), title: await p.title() });
+      for (const line of shellFailureBlock(all, consoleLines)) console.log(line);
+      throw error;
+    }
 
     const shown = await readExtensions(page);
     const aboutText = await readAbout(page);
