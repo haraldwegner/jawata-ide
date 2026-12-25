@@ -5,7 +5,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:f
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  FORBIDDEN_PALETTE_LABELS, expectedExtensionNames, controlTitle, verdict, appFailureBlock,
+  FORBIDDEN_PALETTE_LABELS, expectedExtensionNames, controlTitle, verdict, appFailureBlock, electronLaunchArguments,
 } from './window-reads.mjs';
 
 // ---- Selectors, waits and key chords. Inferred from Theia's sources; settled at the first window run. ----
@@ -120,12 +120,7 @@ async function main() {
 
   mkdirSync(dirname(APP_LOG), { recursive: true });
   const logFd = openSync(APP_LOG, 'w');
-  const child = spawn(ELECTRON, [
-    ROOT,
-    `--remote-debugging-port=${DEBUG_PORT}`,
-    `--user-data-dir=${PROFILE}`,
-    '--no-sandbox',
-  ], { stdio: ['ignore', logFd, logFd] });
+  const child = spawn(ELECTRON, electronLaunchArguments(ROOT, DEBUG_PORT, PROFILE), { cwd: ROOT, stdio: ['ignore', logFd, logFd] });
   closeSync(logFd);
   let ended = null;
   child.on('exit', (code, signal) => { ended = { code, signal }; });

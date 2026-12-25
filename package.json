@@ -2,6 +2,7 @@
   "name": "jawata-ide",
   "version": "0.0.0",
   "private": true,
+  "main": "lib/backend/electron-main.js",
   "license": "EPL-2.0",
   "description": "jawata-ide: Theia composed with jawata-chat and jawata-java built in",
   "theia": {

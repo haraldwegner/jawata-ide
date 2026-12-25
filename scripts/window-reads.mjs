@@ -85,3 +85,9 @@ export function appFailureBlock(exitCode, signal, logText) {
   const lines = text === '' ? [] : text.split('\n');
   return [status, ...lines.slice(-40).map((line) => `app: ${line}`)];
 }
+
+// Answers the arguments Electron is started with: the application folder first, then what `theia start` passes
+// (application-package-manager.js startElectron: [appPath, ...args], with --plugins=local-dir:plugins), then the three the window check needs.
+export function electronLaunchArguments(root, debugPort, profile) {
+  return [root, '--plugins=local-dir:plugins', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, '--no-sandbox'];
+}

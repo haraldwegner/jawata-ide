@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import {
   expectedExtensionNames, missingNames, aboutShowsName, controlTitle, presentLabels, verdict, appFailureBlock,
 } from './window-reads.mjs';
+import * as reads from './window-reads.mjs';
+import { readFileSync } from 'node:fs';
 
 const ok = (name) => `READ ${name}: ok`;
 
@@ -125,4 +127,16 @@ test('appFailureBlock gives exit code 0 as an exit code, not as still running', 
 test('appFailureBlock prefixes each line of a short log, and a log of no text gives only the status line', () => {
   assert.deepStrictEqual(appFailureBlock(1, null, 'a\nb\nc\n'), ['app status: exit code 1', 'app: a', 'app: b', 'app: c']);
   assert.deepStrictEqual(appFailureBlock(1, null, ''), ['app status: exit code 1']);
+});
+
+test('the root package.json names lib/backend/electron-main.js as its main', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.main, 'lib/backend/electron-main.js');
+});
+
+test('electronLaunchArguments gives the application folder first, then the plugin argument, then the debug port, the profile and no-sandbox', () => {
+  assert.deepStrictEqual(
+    reads.electronLaunchArguments('/app', 9341, '/p'),
+    ['/app', '--plugins=local-dir:plugins', '--remote-debugging-port=9341', '--user-data-dir=/p', '--no-sandbox'],
+  );
 });
