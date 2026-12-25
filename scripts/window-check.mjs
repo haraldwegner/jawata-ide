@@ -12,7 +12,7 @@ import {
 // ---- Selectors, waits and key chords. Inferred from Theia's sources; settled at the first window run. ----
 const SEL = {
   shell: '#theia-app-shell',
-  extSearch: '.theia-vsx-extensions-search-container input, .extensions-search-container input',
+  extSearch: '.theia-vsx-extensions-search-bar input',
   extRow: '.theia-vsx-extension, .vsx-extension-row',
   aboutDialog: '.theia-aboutDialog',
   paletteRow: '.quick-input-list .monaco-list-row',
@@ -157,6 +157,7 @@ async function main() {
       throw error;
     }
 
+    try {
     const shown = await readExtensions(page);
     const aboutText = await readAbout(page);
     const forbidden = [];
@@ -173,6 +174,15 @@ async function main() {
     for (const line of result.lines) console.log(line);
     await browser.disconnect();
     return result.failed ? 1 : 0;
+    } catch (error) {
+      try {
+        await page.screenshot({ path: '/tmp/28l-ide-window-home/fail.png' });
+        console.log('window check: screenshot at /tmp/28l-ide-window-home/fail.png');
+      } catch {
+        // a screenshot that cannot be taken must not hide the reading's own error
+      }
+      throw error;
+    }
   } finally {
     child.kill();
   }
