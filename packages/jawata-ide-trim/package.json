@@ -1,0 +1,19 @@
+{
+  "name": "jawata-ide-trim",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "EPL-2.0",
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@theia/core": "1.78.1",
+    "@theia/monaco": "1.78.1"
+  },
+  "theiaExtensions": [
+    {
+      "frontend": "src/browser/trim-frontend-module"
+    }
+  ]
+}

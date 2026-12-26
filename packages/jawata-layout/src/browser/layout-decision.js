@@ -71,3 +71,18 @@ export function stripFloorWidth({ collapsed, tabCount, menuCount, tabWidth }) {
   }
   return Math.max(tabWidth, (tabCount + menuCount) * tabWidth);
 }
+
+/** The default width of the left side bar: the whole icon row, every tab and menu, visible without the overflow menu. */
+export function defaultLeftWidth({ tabCount, menuCount, tabWidth }) {
+  return stripFloorWidth({ collapsed: true, tabCount, menuCount, tabWidth });
+}
+
+/** Whether the left side bar starts open on the Explorer: on a first start (no saved layout), whether or not a folder is open. */
+export function leftStartPlan({ hasSavedLayout }) {
+  return { openExplorer: !hasSavedLayout };
+}
+
+/** The width of a folded left side bar: the icon row's floor and no more, so the editor takes the rest of the width. */
+export function foldedLeftWidth({ tabCount, menuCount, tabWidth }) {
+  return stripFloorWidth({ collapsed: true, tabCount, menuCount, tabWidth });
+}

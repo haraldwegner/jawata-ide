@@ -1,0 +1,313 @@
+// The window check of the ux pass: launches the app as comments-check does (stand-in agents only, a fresh HOME and profile under /tmp),
+// reads each point from the page, judges it with the pure readers of ux-reads.mjs, prints the twelve READ lines, takes the
+// screenshots into /tmp/28l-ux-u1/ and exits 1 on any FAIL. Written in this stage, not run: the test manager runs it.
+// Selectors marked "inferred" are read from the app's structure, not from a run; the first run of the test manager settles them.
+import { spawn } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment } from './ux-reads.mjs';
+import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
+import { commentsLaunchArguments, frameWithButton, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
+import { WIZARD_COMMAND_LABEL } from './wizard-reads.mjs';
+import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
+import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
+
+const SHOTS = '/tmp/28l-ux-u1';
+const APP_LOG = join(SHOTS, 'ux-app.log');
+const DEBUG_PORT = 9346;
+const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
+const WAIT = { debugPortMs: 120000, shellMs: 120000, settleMs: 500, startMs: 3000 };
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function importPuppeteer() {
+  try {
+    return await import('puppeteer-core');
+  } catch {
+    return null;
+  }
+}
+
+async function jsonVersionAnswers() {
+  try {
+    return (await fetch(`${DEBUG_URL}/json/version`)).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Runs one reading; a page that cannot be read is a FAIL line, not a stop, so the other readings still print. */
+async function point(results, name, reading) {
+  try {
+    results.push(await reading());
+  } catch (error) {
+    results.push(`READ ${name}: FAIL could not read: ${error.message}`);
+  }
+}
+
+async function main() {
+  mkdirSync(SHOTS, { recursive: true });
+  const puppeteer = await importPuppeteer();
+  if (!puppeteer) {
+    console.log('ux check: puppeteer-core cannot be imported');
+    return 2;
+  }
+  if (!existsSync(ELECTRON)) {
+    console.log(`ux check: no Electron binary at ${ELECTRON}; run npm install first`);
+    return 2;
+  }
+
+  const folders = makeRunFolders('/tmp');
+  let child = null;
+  let ended = null;
+  let logFd = null;
+  try {
+    // (1) the app environment: HOME at the run's home, PATH at one stand-in folder; a real agent program on it is refused.
+    const standIn = makeStandInPath(folders.home);
+    let env;
+    try {
+      assertNoRealAgent(standIn, standIn);
+      env = uxLaunchEnvironment(process.env, { home: folders.home, standIn });
+    } catch (error) {
+      console.log(`ux check: could not start the app environment: ${error.message}`);
+      return 1;
+    }
+
+    // (2) the app, with the debug port; the log goes into the screenshots folder
+    logFd = openSync(APP_LOG, 'w');
+    child = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, null), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
+    closeSync(logFd);
+    logFd = null;
+    child.on('exit', (code, signal) => { ended = { code, signal }; });
+    const until = Date.now() + WAIT.debugPortMs;
+    while (ended === null && !(await jsonVersionAnswers())) {
+      if (Date.now() > until) throw new Error(`timed out waiting for ${DEBUG_URL}/json/version`);
+      await sleep(WAIT.settleMs);
+    }
+    if (ended !== null) {
+      for (const line of appFailureBlock(ended.code, ended.signal, readFileSync(APP_LOG, 'utf8'))) console.log(line);
+      return 1;
+    }
+
+    const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL });
+    const pages = await browser.pages();
+    const index = pageChoice(pages.map((p) => p.url()));
+    if (index === -1) {
+      const all = [];
+      for (const p of pages) all.push({ url: p.url(), title: await p.title() });
+      for (const line of shellFailureBlock(all, [])) console.log(line);
+      await browser.disconnect();
+      console.log('READ ux-1: FAIL could not find the window');
+      return 1;
+    }
+    const page = pages[index];
+    await page.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
+    await sleep(WAIT.startMs);
+
+    const results = [];
+    const pressKey = async (key) => { await page.keyboard.press(key); await sleep(WAIT.settleMs); };
+    const typePalette = async (text) => {
+      await pressKey('F1');
+      await page.keyboard.type(text);
+      await sleep(WAIT.settleMs);
+    };
+
+    // ux-1: the left icon row, every tab shown and no overflow menu (inferred selectors)
+    await point(results, 'ux-1', async () => leftRowReading({
+      tabs: await page.evaluate(() => [...document.querySelectorAll('.lm-TabBar.theia-app-left .lm-TabBar-tab')]
+        .map((t) => ({ label: t.textContent.trim(), hidden: t.classList.contains('lm-mod-invisible') }))),
+      overflowShown: await page.evaluate(() => !!document.querySelector('#theia-left-content-panel .lm-TabBar-toolbar button:not(.lm-mod-hidden)')),
+    }));
+
+    // ux-2: the colours of the left and bottom panels against the main panel
+    await point(results, 'ux-2', async () => {
+      const colour = (sel) => page.evaluate((s) => getComputedStyle(document.querySelector(s)).backgroundColor, sel);
+      return backgroundReading({
+        main: await colour('#theia-main-content-panel'),
+        left: await colour('#theia-left-content-panel'),
+        bottom: await colour('#theia-bottom-content-panel'),
+      });
+    });
+
+    // ux-5: the slot image, the welcome page and the About dialog, the version line (inferred selectors for the two pages)
+    await point(results, 'ux-5', async () => {
+      const slotImage = await page.evaluate(() => getComputedStyle(document.querySelector('#theia\\:icon')).backgroundImage);
+      const welcome = await page.evaluate(() => {
+        const w = document.querySelector('.theia-welcome-page, #theia-main-content-panel');
+        return { mark: !!w?.querySelector('img, svg'), letterTile: !!w?.querySelector('svg text'), text: w ? w.innerText : '' };
+      });
+      await pressKey('Escape');
+      await typePalette('About');
+      await pressKey('Enter');
+      const about = await page.evaluate(() => {
+        const d = document.querySelector('.dialogBlock, .dialog');
+        return { mark: !!d?.querySelector('img, svg'), letterTile: !!d?.querySelector('svg text'), text: d ? d.innerText : '' };
+      });
+      await pressKey('Escape');
+      const packageVersion = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+      return titleAboutReading({ slotImage, packageVersion, welcome, about });
+    });
+
+    // ux-9: the Explorer at first start, then the left side bar folded (Ctrl+B, inferred), the strip's floor, the editor's gain
+    await point(results, 'ux-9', async () => {
+      const measure = () => page.evaluate(() => ({
+        left: document.querySelector('#theia-left-content-panel').offsetWidth,
+        main: document.querySelector('#theia-main-content-panel').offsetWidth,
+        content: document.querySelector('#theia-left-content-panel').innerText.trim().length,
+        floor: parseFloat(document.querySelector('.jawata-sidebar-strip')?.style.minWidth || '0'),
+        explorerShown: !!document.querySelector('.lm-TabBar.theia-app-left .lm-mod-current'),
+      }));
+      const before = await measure();
+      await pressKey('Control+b');
+      const after = await measure();
+      return explorerReading({
+        explorerShown: before.explorerShown,
+        leftWidth: before.left,
+        leftHasContent: before.content > 0,
+        foldedWidth: after.left,
+        floor: after.floor,
+        editorGain: after.main - before.main,
+        freedWidth: before.left - after.left,
+      });
+    });
+
+    // ux-removed: the status bar, the right side bar's tabs and menu, the left side bar's tabs and menu
+    await point(results, 'ux-removed', async () => removedNamesReading({
+      statusBar: await page.evaluate(() => document.querySelector('#theia-statusBar')?.textContent ?? ''),
+      rightBar: await page.evaluate(() => document.querySelector('.lm-TabBar.theia-app-right')?.textContent ?? ''),
+      leftBar: await page.evaluate(() => document.querySelector('.lm-TabBar.theia-app-left')?.textContent ?? ''),
+    }));
+
+    // ux-format: the Open pop-up of the Comments tab, its Format list (inferred selectors)
+    await point(results, 'ux-format', async () => {
+      await page.evaluate(() => {
+        const tab = [...document.querySelectorAll('button, .lm-TabBar-tab')].find((e) => e.textContent.trim() === 'Comments');
+        tab?.click();
+      });
+      await sleep(WAIT.settleMs);
+      await page.evaluate(() => {
+        const open = [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Open…');
+        open?.click();
+      });
+      await sleep(WAIT.settleMs);
+      const formatItems = await page.evaluate(() => [...document.querySelectorAll('.dialog select option, .dialog .select-items li')].map((o) => o.textContent.trim()));
+      await pressKey('Escape');
+      return formatReading({ formatItems });
+    });
+
+    // ux-theme: the colour theme picker rows (inferred selectors)
+    await point(results, 'ux-theme', async () => {
+      await typePalette('Preferences: Color Theme');
+      await pressKey('Enter');
+      const rows = await page.evaluate(() => [...document.querySelectorAll('.quick-input-list .monaco-list-row')].map((r) => r.textContent.trim()));
+      await pressKey('Escape');
+      return themeReading({ rows });
+    });
+
+    // ux-markdown: note.md is written into the run's home and opened through File > Open File…, in the in-app Open pop-up the way
+    // comments-check.mjs drives it; a failed step names itself in the FAIL line; then the language item of the open editor is read.
+    await point(results, 'ux-markdown', async () => {
+      const notePath = join(folders.home, 'note.md');
+      writeFileSync(notePath, '# note\n');
+      const waitStep = async (check, step) => {
+        const until = Date.now() + WAIT.docMs;
+        while (Date.now() < until) {
+          if (await check()) return;
+          await sleep(WAIT.settleMs);
+        }
+        throw new Error(`the Open File step did not finish: ${step}`);
+      };
+      await typePalette('Open File');
+      await pressKey('Enter');
+      await sleep(WAIT.dialogMs);
+      await waitStep(async () => dialogAction(await readDialogs(page)) === 'type', 'the Open pop-up path field');
+      const dialogFolder = dialogPathParts(notePath).folder;
+      const dialogName = dialogPathParts(notePath).name;
+      await page.keyboard.down('Control');
+      await page.keyboard.press('a');
+      await page.keyboard.up('Control');
+      await page.keyboard.type(dialogFolder);
+      await sleep(WAIT.settleMs);
+      await page.keyboard.press('Enter');
+      await sleep(WAIT.dialogMs);
+      let row = null;
+      await waitStep(async () => {
+        row = treeRowIn(await readDialogRows(page), dialogName);
+        return row !== null;
+      }, 'the file row of note.md in the Open pop-up');
+      await page.mouse.click(row.x, row.y);
+      let accept = null;
+      await waitStep(async () => {
+        accept = acceptButtonIn(await readDialogButtons(page));
+        return accept !== null;
+      }, 'the Open button of the Open pop-up');
+      await page.mouse.click(accept.x, accept.y);
+      await waitStep(async () => dialogClosed(await readDialogs(page)), 'the Open pop-up to close');
+      await sleep(WAIT.startMs);
+      return markdownReading({
+        languageItem: await page.evaluate(() => document.querySelector('#theia-statusBar .language-status, #theia-statusBar')?.textContent.trim() ?? ''),
+      });
+    });
+
+    // ux-wizard: the wizard command, then the text and the buttons of the frame that holds the wizard
+    await point(results, 'ux-wizard', async () => {
+      await typePalette(WIZARD_COMMAND_LABEL);
+      await pressKey('Enter');
+      await sleep(WAIT.startMs);
+      const frame = await frameWithButton(page, 'Install or update jawata');
+      if (frame === null) return wizardTextReading({ pageText: '', buttons: [] });
+      return wizardTextReading({
+        pageText: await frame.evaluate(() => document.body.innerText),
+        buttons: await frame.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.innerText.trim())),
+      });
+    });
+
+    // ux-sprint: the view part names (inferred selectors)
+    await point(results, 'ux-sprint', async () => sprintReading({
+      parts: await page.evaluate(() => [...document.querySelectorAll('.theia-view-container .part .header .label, .theia-view-container .part .title')].map((e) => e.textContent.trim())),
+    }));
+
+    // ux-heading: the Screens heading (inferred selector)
+    await point(results, 'ux-heading', async () => headingReading({
+      heading: await page.evaluate(() => document.querySelector('.screen h2, .screen h1')?.textContent ?? ''),
+    }));
+
+    // ux-tabs: the Screens tab buttons' colours (inferred selector)
+    await point(results, 'ux-tabs', async () => tabColourReading({
+      button: await page.evaluate(() => {
+        const b = document.querySelector('.screen button');
+        const s = b ? getComputedStyle(b) : null;
+        return { background: s ? s.backgroundColor : '', color: s ? s.color : '' };
+      }),
+      panel: await page.evaluate(() => {
+        const s = getComputedStyle(document.querySelector('#theia-main-content-panel'));
+        return { background: s.backgroundColor, color: s.color };
+      }),
+    }));
+
+    // the lines in the order of READ_NAMES, the screenshot, and the exit code
+    const byName = new Map(READ_NAMES.map((name) => [name, `READ ${name}: FAIL no reading was printed`]));
+    for (const line of results) {
+      const name = line.slice('READ '.length).split(':')[0];
+      byName.set(name, line);
+    }
+    for (const name of READ_NAMES) console.log(byName.get(name));
+    const shot = join(SHOTS, 'ux-window.png');
+    await page.screenshot({ path: shot });
+    console.log(`screenshot: ${shot}`);
+    await browser.disconnect();
+    return [...byName.values()].some((line) => line.includes(': FAIL ')) ? 1 : 0;
+  } finally {
+    if (child && ended === null) {
+      child.kill();
+      await sleep(WAIT.settleMs);
+      if (ended === null) child.kill('SIGKILL');
+    }
+    removeRunFolders(folders);
+  }
+}
+
+process.exitCode = await main();

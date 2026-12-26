@@ -3,17 +3,22 @@ import { AboutDialog } from '@theia/core/lib/browser/about-dialog';
 import { GettingStartedWidget } from '@theia/getting-started/lib/browser/getting-started-widget';
 import * as React from '@theia/core/shared/react';
 import { ContainerModule, injectable, decorate } from '@theia/core/shared/inversify';
-import { BRAND, BRAND_CSS } from './brand.js';
+import { BRAND, BRAND_CSS, versionLine } from './brand.js';
 
 class JawataAboutDialog extends AboutDialog {
+  // The mark, the about line and the version of the application; no extension list (Theia's renderExtensions is not drawn).
   renderHeader() {
     return React.createElement(
       React.Fragment,
       null,
       React.createElement('span', { className: 'jawata-mark', dangerouslySetInnerHTML: { __html: BRAND.markSvg } }),
       React.createElement('p', null, BRAND.aboutLine),
-      super.renderHeader(),
+      React.createElement('p', null, versionLine(this.applicationInfo?.version)),
     );
+  }
+
+  renderExtensions() {
+    return null;
   }
 }
 decorate(injectable(), JawataAboutDialog);

@@ -23,7 +23,7 @@ export function registerJawataUltra(service, data) {
   return service.registerParsedTheme({
     id: 'jawata-ultra',
     label: 'jawata-ultra',
-    description: 'jawata-ultra',
+    description: '',
     uiTheme: 'vs-dark',
     json,
     includes,

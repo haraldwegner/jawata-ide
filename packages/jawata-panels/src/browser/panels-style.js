@@ -25,4 +25,8 @@ ${SELECTORS} {
   border-radius: ${RADIUS_PX}px;
   overflow: hidden;
 }
+#theia-left-content-panel,
+#theia-bottom-content-panel {
+  background: var(--theia-editor-background);
+}
 `;
