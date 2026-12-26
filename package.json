@@ -45,6 +45,7 @@
     "jawata-ide-electron": "0.0.0",
     "jawata-ide-brand": "0.0.0",
     "jawata-ide-trim": "0.0.0",
+    "jawata-ide-java": "0.0.0",
     "@theia/bulk-edit": "1.78.1",
     "@theia/callhierarchy": "1.78.1",
     "@theia/console": "1.78.1",

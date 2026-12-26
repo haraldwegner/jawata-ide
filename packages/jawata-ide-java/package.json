@@ -1,0 +1,22 @@
+{
+  "name": "jawata-ide-java",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "EPL-2.0",
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@theia/core": "1.78.1",
+    "@theia/plugin-ext": "1.78.1",
+    "@theia/vsx-registry": "1.78.1",
+    "@theia/monaco": "1.78.1"
+  },
+  "theiaExtensions": [
+    {
+      "frontend": "src/browser/java-frontend-module",
+      "backend": "src/node/java-backend-module"
+    }
+  ]
+}
