@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { electronLaunchArguments, appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton } from './comments-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView } from './comments-reads.mjs';
 import { frameHolding, frameUrls, framesLine } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
@@ -98,6 +98,20 @@ async function readDocument(frame) {
   }, SEL.docBody, SEL.screenError, COMMENT_SIGN);
 }
 
+// Writes the failure screenshot and prints the window's frame lines. Never throws, so a give-up path still returns its code.
+async function reportFailure(page) {
+  try {
+    try {
+      await page.screenshot({ path: failureScreenshotPath() });
+    } catch (error) {
+      console.log(`comments check: no failure screenshot: ${error.message}`);
+    }
+    for (const line of await pageLines(page)) console.log(line);
+  } catch (error) {
+    console.log(`comments check: could not report the failure: ${error.message}`);
+  }
+}
+
 async function main() {
   if (!existsSync(ELECTRON)) {
     console.log(`comments check: no Electron binary at ${ELECTRON}; run npm install first`);
@@ -115,6 +129,7 @@ async function main() {
   let child = null;
   let ended = null;
   let env = null;
+  let page = null;
 
   try {
     // (0) the fixture: the five-mark copy written under the run's own HOME
@@ -154,25 +169,29 @@ async function main() {
       console.log('READ comments: FAIL could not find the window');
       return 1;
     }
-    const page = pages[index];
+    page = pages[index];
     try {
       await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
     } catch {
       console.log('READ comments: FAIL could not find the window shell');
+      await reportFailure(page);
       await browser.disconnect();
       return 1;
     }
     await sleep(WAIT.startMs);
 
     // (2) the Comments screen: the tab that shows it (inferred)
+    if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
     try {
       await waitFor(async () => {
+        if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
         const tabFrame = await frameWithButton(page, TEXT.tab);
         return tabFrame !== null && (await clickButton(tabFrame, TEXT.tab));
       }, WAIT.docMs, `the ${TEXT.tab} tab`);
     } catch {
       console.log(framesLine(await frameUrls(page)));
       console.log('READ comments: FAIL could not reach the Comments screen');
+      await reportFailure(page);
       await browser.disconnect();
       return 1;
     }
@@ -182,6 +201,7 @@ async function main() {
     const screenFrame = await frameWithButton(page, TEXT.openButton);
     if (!screenFrame || !(await clickButton(screenFrame, TEXT.openButton))) {
       console.log('READ comments: FAIL could not press the Open button');
+      await reportFailure(page);
       await browser.disconnect();
       return 1;
     }
@@ -216,10 +236,12 @@ async function main() {
       removal: reading.removal,
     });
     for (const line of result.lines) console.log(line);
+    if (result.failed) await reportFailure(page);
     await browser.disconnect();
     return result.failed ? 1 : 0;
   } catch (error) {
     console.log(`READ comments: FAIL could not finish the reading: ${error.message}`);
+    if (page !== null) await reportFailure(page);
     return 1;
   } finally {
     if (child) {

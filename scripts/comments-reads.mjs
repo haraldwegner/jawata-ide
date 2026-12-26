@@ -58,3 +58,86 @@ export async function frameWithButton(page, text) {
 export function commentsLaunchEnvironment(baseEnv, folders) {
   return launchEnvironment(baseEnv, folders);
 }
+
+export function failureScreenshotPath() {
+  return '/tmp/28l-ide-window-home/comments-fail.png';
+}
+
+// Read from Theia view-container.js (lines 883, 905, 949): a part node, its title bar and the folded class.
+// Settled at the first window run: these selectors are read, not yet seen in a window.
+const PART_SELECTOR = '.part';
+const PART_TITLE_SELECTOR = '.theia-view-container-part-title';
+const COLLAPSED_CLASS = 'collapsed';
+const SCREENS_TITLE = 'jawata screens';
+const TEXT_LIMIT = 120;
+const LABEL_LIMIT = 8;
+
+// One line of a frame: its url, its text (line breaks as one space, cut to 120 characters) and its button labels.
+export async function pageLine(frame) {
+  let text;
+  let labels;
+  try {
+    ({ text, labels } = await frame.evaluate(() => ({
+      text: document.body ? document.body.innerText : '',
+      labels: [...document.querySelectorAll('button')]
+        .map((b) => b.innerText.trim())
+        .filter((t) => t !== ''),
+    })));
+  } catch {
+    return `PAGE: ${frame.url()} | <unreadable> | (none)`;
+  }
+  const shown = text.replace(/\r\n|\r|\n/g, ' ').slice(0, TEXT_LIMIT);
+  const shownLabels = labels.length === 0 ? '(none)' : labels.slice(0, LABEL_LIMIT).join(', ');
+  return `PAGE: ${frame.url()} | ${shown} | ${shownLabels}`;
+}
+
+// One line per frame of the walk, in walk order.
+export async function pageLines(page) {
+  const lines = [];
+  for (const frame of await framesOf(page)) {
+    lines.push(await pageLine(frame));
+  }
+  return lines;
+}
+
+// What to do with the Screens view: click it when it is folded, nothing when it is open, absent when there is none.
+export function screensViewAction(state) {
+  if (!state.found) return 'absent';
+  return state.collapsed ? 'click' : 'none';
+}
+
+// Reads the Screens view state in the top page with one evaluate; clicks its title with one more when it is folded.
+export async function unfoldScreensView(page) {
+  const state = await page.evaluate(
+    (partSel, titleSel, folded, wanted) => {
+      const part = [...document.querySelectorAll(partSel)].find((p) => {
+        const title = p.querySelector(titleSel);
+        return title !== null && title.textContent.toLowerCase().includes(wanted);
+      });
+      return {
+        found: part !== undefined,
+        collapsed: part !== undefined && part.classList.contains(folded),
+      };
+    },
+    PART_SELECTOR,
+    PART_TITLE_SELECTOR,
+    COLLAPSED_CLASS,
+    SCREENS_TITLE,
+  );
+  const action = screensViewAction(state);
+  if (action === 'click') {
+    await page.evaluate(
+      (partSel, titleSel, wanted) => {
+        const part = [...document.querySelectorAll(partSel)].find((p) => {
+          const title = p.querySelector(titleSel);
+          return title !== null && title.textContent.toLowerCase().includes(wanted);
+        });
+        if (part) part.querySelector(titleSel).click();
+      },
+      PART_SELECTOR,
+      PART_TITLE_SELECTOR,
+      SCREENS_TITLE,
+    );
+  }
+  return action;
+}

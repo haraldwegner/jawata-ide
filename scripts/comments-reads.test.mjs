@@ -180,3 +180,92 @@ test('comments-check.mjs no longer holds findFrame, holds frameWithButton( and f
   assert.ok(at >= 0, 'framesLine( is absent');
   assert.ok(at < text.indexOf('could not reach the Comments screen'), 'framesLine( comes after the could-not-reach line');
 });
+
+test('pageLine of a frame answers the url, the text with each line break as one space, and the labels', async () => {
+  const { pageLine } = await import('./comments-reads.mjs');
+  const frame = stubFrame('u1', { text: 'a\nb c', labels: ['X', 'Y'] });
+  assert.equal(await pageLine(frame), 'PAGE: u1 | a b c | X, Y');
+  const crlf = stubFrame('u1', { text: 'a\r\nb\rc', labels: ['X', 'Y'] });
+  assert.equal(await pageLine(crlf), 'PAGE: u1 | a b c | X, Y');
+});
+
+test('pageLine cuts the text part to its first 120 characters', async () => {
+  const { pageLine } = await import('./comments-reads.mjs');
+  const frame = stubFrame('u1', { text: 'a'.repeat(200), labels: ['X'] });
+  const parts = (await pageLine(frame)).split(' | ');
+  assert.equal(parts[1].length, 120);
+});
+
+test('pageLine lists at most the first 8 labels', async () => {
+  const { pageLine } = await import('./comments-reads.mjs');
+  const labels = Array.from({ length: 10 }, (_, i) => `L${i + 1}`);
+  const parts = (await pageLine(stubFrame('u1', { text: 'x', labels }))).split(' | ');
+  assert.equal(parts[2], 'L1, L2, L3, L4, L5, L6, L7, L8');
+});
+
+test('pageLine of a frame whose evaluate throws answers unreadable with no labels, and an empty label list answers (none)', async () => {
+  const { pageLine } = await import('./comments-reads.mjs');
+  const broken = stubFrame('u2', () => {
+    throw new Error('detached');
+  });
+  assert.equal(await pageLine(broken), 'PAGE: u2 | <unreadable> | (none)');
+  assert.equal(await pageLine(stubFrame('u3', { text: 'x', labels: [] })), 'PAGE: u3 | x | (none)');
+});
+
+test('pageLines of a page with a top frame, one iframe and its child answers three lines in walk order, each starting with its url', async () => {
+  const { pageLines } = await import('./comments-reads.mjs');
+  const answer = { text: '', labels: [] };
+  const child = stubFrame('child', answer);
+  const iframe = stubFrame('iframe', answer, [child]);
+  const top = stubFrame('top', answer);
+  const lines = await pageLines(stubPage(top, [iframe]));
+  assert.equal(lines.length, 3);
+  assert.ok(lines[0].startsWith('PAGE: top |'));
+  assert.ok(lines[1].startsWith('PAGE: iframe |'));
+  assert.ok(lines[2].startsWith('PAGE: child |'));
+});
+
+test('failureScreenshotPath answers the comments-fail screenshot in the window home', async () => {
+  const { failureScreenshotPath } = await import('./comments-reads.mjs');
+  assert.equal(failureScreenshotPath(), '/tmp/28l-ide-window-home/comments-fail.png');
+});
+
+test('screensViewAction answers click for a folded view, none for an unfolded one and absent when there is no view', async () => {
+  const { screensViewAction } = await import('./comments-reads.mjs');
+  assert.equal(screensViewAction({ found: true, collapsed: true }), 'click');
+  assert.equal(screensViewAction({ found: true, collapsed: false }), 'none');
+  assert.equal(screensViewAction({ found: false, collapsed: false }), 'absent');
+});
+
+test('unfoldScreensView clicks a folded view with two evaluate calls and answers none or absent with one call', async () => {
+  const { unfoldScreensView } = await import('./comments-reads.mjs');
+  const pageWith = (answers) => {
+    const page = {
+      calls: 0,
+      evaluate: async () => {
+        page.calls += 1;
+        return answers[page.calls - 1];
+      },
+    };
+    return page;
+  };
+  const folded = pageWith([{ found: true, collapsed: true }, undefined]);
+  assert.equal(await unfoldScreensView(folded), 'click');
+  assert.equal(folded.calls, 2);
+  const open = pageWith([{ found: true, collapsed: false }]);
+  assert.equal(await unfoldScreensView(open), 'none');
+  assert.equal(open.calls, 1);
+  const absent = pageWith([{ found: false, collapsed: false }]);
+  assert.equal(await unfoldScreensView(absent), 'absent');
+  assert.equal(absent.calls, 1);
+});
+
+test('comments-check.mjs calls unfoldScreensView, pageLines and failureScreenshotPath, and unfoldScreensView( comes before the tab wait', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('unfoldScreensView('));
+  assert.ok(text.includes('pageLines('));
+  assert.ok(text.includes('failureScreenshotPath('));
+  const at = text.indexOf('unfoldScreensView(');
+  assert.ok(at < text.indexOf('frameWithButton(page, TEXT.tab)'), 'unfoldScreensView( comes after the tab wait');
+});
