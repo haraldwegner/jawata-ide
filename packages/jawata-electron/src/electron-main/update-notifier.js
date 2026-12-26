@@ -29,8 +29,8 @@ export async function readVersionFile(address) {
 }
 
 /**
- * Shows one dialog that names the available version, with a Download and a Later button. The
- * url is opened in the user's browser only when Download is chosen.
+ * Shows one dialog that names the available version, with an Update and a Later button. The
+ * url is opened in the user's browser only when Update is chosen; nothing is downloaded or opened by itself.
  *
  * @param {{ version: string, url: string }} offer
  * @returns {Promise<void>}
@@ -39,7 +39,7 @@ export async function showUpdateOffer({ version, url }) {
   const choice = await dialog.showMessageBox({
     type: 'info',
     message: `jawata-ide version ${version} is available.`,
-    buttons: ['Download', 'Later'],
+    buttons: ['Update', 'Later'],
     defaultId: 0,
     cancelId: 1,
   });
