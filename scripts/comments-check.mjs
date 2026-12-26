@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs, commentsFolderFromEnv, commentsLaunchArguments, commentsShotPath, FOLDER_README_NAME, FOLDER_README_TEXT } from './comments-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed, readDialogRows, readDialogButtons, commentsFolderFromEnv, commentsLaunchArguments, commentsShotPath, FOLDER_README_NAME, FOLDER_README_TEXT } from './comments-reads.mjs';
 import { frameHolding, frameUrls, framesLine, viewPartHeight, heightVerdict } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
@@ -26,6 +26,8 @@ const KEYS = {
   palette: 'F1', // inferred
   confirm: 'Enter', // inferred; also confirms the file dialog's location (inferred)
   close: 'Escape', // inferred
+  selectAllModifier: 'Control', // inferred: the select-all chord of the focused text field
+  selectAllKey: 'a',
 };
 const WAIT = {
   debugPortMs: 120000,
@@ -284,7 +286,11 @@ async function main() {
       await browser.disconnect();
       return 1;
     }
-    await page.keyboard.type(docPath);
+    const { folder, name } = dialogPathParts(docPath);
+    await page.keyboard.down(KEYS.selectAllModifier);
+    await page.keyboard.press(KEYS.selectAllKey);
+    await page.keyboard.up(KEYS.selectAllModifier);
+    await page.keyboard.type(folder);
     await sleep(WAIT.settleMs);
     await page.keyboard.press(KEYS.confirm);
     await sleep(WAIT.dialogMs);
@@ -295,6 +301,47 @@ async function main() {
     }
     console.log('comments check: after Enter:');
     console.log(dialogLine(await readDialogs(page)));
+
+    // (3c) the file's row in the open pop-up is clicked, its Open button pressed, and the pop-up waited to close
+    let row = null;
+    try {
+      await waitFor(async () => {
+        row = treeRowIn(await readDialogRows(page), name);
+        return row !== null;
+      }, WAIT.docMs, 'the file row in the open pop-up');
+    } catch {
+      console.log(commentsStepLine(6, 'could not find the file row in the open pop-up'));
+      await reportFailure(page, folderMode);
+      await browser.disconnect();
+      return 1;
+    }
+    await page.mouse.click(row.x, row.y);
+    try {
+      await page.screenshot({ path: commentsShotPath('comments-open-picked', folderMode) });
+    } catch (error) {
+      console.log(`comments check: no picked-row screenshot: ${error.message}`);
+    }
+    let accept = null;
+    try {
+      await waitFor(async () => {
+        accept = acceptButtonIn(await readDialogButtons(page));
+        return accept !== null;
+      }, WAIT.docMs, 'the Open button of the open pop-up');
+    } catch {
+      console.log(commentsStepLine(6, 'could not press the Open button of the open pop-up'));
+      await reportFailure(page, folderMode);
+      await browser.disconnect();
+      return 1;
+    }
+    await page.mouse.click(accept.x, accept.y);
+    try {
+      await waitFor(async () => dialogClosed(await readDialogs(page)), WAIT.docMs, 'the open pop-up to close');
+    } catch {
+      console.log(commentsStepLine(6, 'the open pop-up did not close'));
+      await reportFailure(page, folderMode);
+      await browser.disconnect();
+      return 1;
+    }
 
     // (4) the document the screen shows, read from the frame that holds it
     let docFrame = null;

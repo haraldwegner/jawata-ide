@@ -275,6 +275,32 @@ export function dialogLine(modals) {
   return `DIALOG: found | ${detail} | ${fields}`;
 }
 
+// The folder and the name of an absolute file path: /a/b/c.md is folder /a/b and name c.md; /c.md is folder / and name c.md.
+export function dialogPathParts(filePath) {
+  const cut = filePath.lastIndexOf('/');
+  return { folder: cut <= 0 ? '/' : filePath.slice(0, cut), name: filePath.slice(cut + 1) };
+}
+
+// The centre of a box in page coordinates.
+const centreOf = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
+// The centre of the first tree row of the open pop-up whose trimmed text is the name, or null.
+export function treeRowIn(rows, name) {
+  const row = rows.find((r) => r.text.trim() === name);
+  return row ? centreOf(row) : null;
+}
+
+// The centre of the Open button of the open pop-up, or null when there is none (Cancel is never answered).
+export function acceptButtonIn(buttons) {
+  const button = buttons.find((b) => b.text.trim() === 'Open');
+  return button ? centreOf(button) : null;
+}
+
+// True when no open dialog is left among the modals read.
+export function dialogClosed(modals) {
+  return modals.length === 0;
+}
+
 // The FAIL line of step 7a: no dialog after the Open button.
 export function noDialogLine() {
   return 'READ comments: FAIL step 7a no dialog after Open';
@@ -298,4 +324,32 @@ export async function readDialogs(page) {
       };
     });
   }, DIALOG_SELECTOR);
+}
+
+// Reads the visible elements matching the inner selector inside the visible open dialogs, as page boxes, with one evaluate call.
+async function readDialogBoxes(page, innerSelector) {
+  return page.evaluate(
+    (overlaySel, inner) => {
+      const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+      return [...document.querySelectorAll(overlaySel)]
+        .filter(visible)
+        .flatMap((overlay) => [...overlay.querySelectorAll(inner)].filter(visible))
+        .map((el) => {
+          const box = el.getBoundingClientRect();
+          return { text: el.innerText || '', x: box.x, y: box.y, width: box.width, height: box.height };
+        });
+    },
+    DIALOG_SELECTOR,
+    innerSelector,
+  );
+}
+
+// The tree rows of the visible open dialogs, as page boxes.
+export async function readDialogRows(page) {
+  return readDialogBoxes(page, '.theia-TreeNode');
+}
+
+// The buttons of the visible open dialogs, as page boxes.
+export async function readDialogButtons(page) {
+  return readDialogBoxes(page, 'button');
 }

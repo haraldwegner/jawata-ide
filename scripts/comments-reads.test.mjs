@@ -468,6 +468,66 @@ test('comments-check.mjs reads the dialog and writes the give-up line before the
   assert.ok(text.indexOf('noDialogLine(') < type, 'noDialogLine( is not written before the typing');
 });
 
+test('dialogPathParts splits an absolute path into its folder and its name', async () => {
+  const { dialogPathParts } = await import('./comments-reads.mjs');
+  assert.deepEqual(dialogPathParts('/a/b/c.md'), { folder: '/a/b', name: 'c.md' });
+  assert.deepEqual(dialogPathParts('/c.md'), { folder: '/', name: 'c.md' });
+});
+
+test('treeRowIn answers the centre of the row whose trimmed text is the name, and null when none matches', async () => {
+  const { treeRowIn } = await import('./comments-reads.mjs');
+  const rows = [
+    { text: 'callouts.md.bak', x: 0, y: 0, width: 10, height: 20 },
+    { text: '  callouts.md ', x: 100, y: 40, width: 60, height: 20 },
+  ];
+  assert.deepEqual(treeRowIn(rows, 'callouts.md'), { x: 130, y: 50 });
+  assert.equal(treeRowIn([], 'callouts.md'), null);
+  assert.equal(treeRowIn([{ text: 'x', x: 0, y: 0, width: 1, height: 1 }], 'callouts.md'), null);
+});
+
+test('treeRowIn ignores a row whose text only contains the name', async () => {
+  const { treeRowIn } = await import('./comments-reads.mjs');
+  assert.equal(treeRowIn([{ text: 'old callouts.md', x: 0, y: 0, width: 10, height: 10 }], 'callouts.md'), null);
+});
+
+test('acceptButtonIn answers the centre of the Open button among Cancel and Open', async () => {
+  const { acceptButtonIn } = await import('./comments-reads.mjs');
+  const buttons = [
+    { text: 'Cancel', x: 0, y: 0, width: 10, height: 10 },
+    { text: 'Open', x: 50, y: 60, width: 20, height: 10 },
+  ];
+  assert.deepEqual(acceptButtonIn(buttons), { x: 60, y: 65 });
+  assert.equal(acceptButtonIn([{ text: 'Cancel', x: 0, y: 0, width: 10, height: 10 }]), null);
+  assert.equal(acceptButtonIn([]), null);
+});
+
+test('dialogClosed is true for an empty list of modals and false for one modal', async () => {
+  const { dialogClosed } = await import('./comments-reads.mjs');
+  assert.equal(dialogClosed([]), true);
+  assert.equal(dialogClosed([{ classes: 'x', text: '', inputs: [], toggleId: null }]), false);
+});
+
+test('comments-check.mjs selects the folder text, picks the file row, presses Open, then waits for the close, in this order', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  const markers = [
+    'page.keyboard.down(KEYS.selectAllModifier)',
+    'page.keyboard.type(folder)',
+    'the file row in the open pop-up',
+    'comments-open-picked',
+    'the Open button of the open pop-up',
+    'the open pop-up to close',
+    'SEL.docBody',
+  ];
+  let previous = 0;
+  for (const marker of markers) {
+    const index = text.indexOf(marker, previous);
+    assert.ok(index >= 0, `${marker} is absent or does not come after the step before it`);
+    previous = index;
+  }
+  assert.ok(!text.includes('page.keyboard.type(docPath)'), 'the typed full path is still there');
+});
+
 test('commentsFolderFromEnv answers null for an env with no folder or an empty one', async () => {
   const { commentsFolderFromEnv } = await import('./comments-reads.mjs');
   assert.equal(commentsFolderFromEnv({}), null);
