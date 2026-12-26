@@ -3,7 +3,7 @@
 import { SidePanelHandler } from '@theia/core/lib/browser/shell';
 import { ApplicationShell, FrontendApplicationContribution, StorageService } from '@theia/core/lib/browser';
 import { ContainerModule, injectable, inject, decorate } from '@theia/core/shared/inversify';
-import { layoutFor, firstOverflowingTab, stripFloorWidth, defaultLeftWidth, leftStartPlan, foldedLeftWidth, leftBarOrientation, LAYOUT_CSS } from './layout-decision.js';
+import { layoutFor, firstOverflowingTab, stripFloorWidth, defaultLeftWidth, leftStartPlan, foldedLeftWidth, foldedMaxWidthStyle, LAYOUT_CSS } from './layout-decision.js';
 
 // The id of Theia's Explorer view container (node_modules/@theia/navigator/lib/browser/navigator-widget-factory.js line 23).
 const EXPLORER_VIEW_CONTAINER_ID = 'explorer-view-container';
@@ -54,13 +54,10 @@ class JawataSidePanelHandler extends SidePanelHandler {
     }
     const collapsed = this.container.hasClass('theia-mod-collapsed');
     const counts = { tabCount: this.tabBar.titles.length, menuCount: this.jawataMenus ?? 0, tabWidth: TAB_WIDTH };
-    // A folded left side bar is a column of icons, so its tab bar is vertical while folded and horizontal while open.
-    if (this.side === 'left') {
-      this.tabBar.orientation = leftBarOrientation({ collapsed });
-    }
     // A folded left side bar keeps the icon row's width only, so the editor takes the freed width.
     const floor = collapsed && this.side === 'left' ? foldedLeftWidth({ tabCount: counts.tabCount }) : stripFloorWidth({ collapsed, ...counts });
     this.jawataStrip.style.minWidth = floor + 'px';
+    this.container.node.style.maxWidth = foldedMaxWidthStyle({ collapsed, side: this.side, tabCount: counts.tabCount });
     this.container.fit();
   }
 

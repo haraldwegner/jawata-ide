@@ -194,6 +194,15 @@ async function main() {
       }, sel);
       return chain === null ? 'not shown' : paintedColour(chain);
     };
+    // The terminal is opened first, so that the bottom panel has a height for the reading below.
+    await typePalette('Terminal: Create New Terminal');
+    await pressKey('Enter');
+    try {
+      await page.waitForFunction(() => document.querySelector('#theia-bottom-content-panel')?.offsetHeight > 0, { timeout: WAIT.docMs });
+      await sleep(WAIT.settleMs);
+    } catch {
+      console.log('DIAG ux-2: the terminal did not open');
+    }
     await point(results, 'ux-2', async () => backgroundReading({
       main: await paintedAt('#theia-main-content-panel'),
       left: await paintedAt('#theia-left-content-panel'),
@@ -226,12 +235,32 @@ async function main() {
         content: document.querySelector('#theia-left-content-panel').innerText.trim().length,
         explorerShown: !!document.querySelector('.lm-TabBar.theia-app-left .lm-mod-current'),
       }));
+      // The left side bar is widened first by a real drag of its sash (the split handle after the panel), 400 px to the right.
+      const sash = await page.evaluate(() => {
+        const handle = document.querySelector('#theia-left-content-panel').nextElementSibling;
+        if (!handle) return null;
+        const box = handle.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+      if (sash) {
+        await page.mouse.move(sash.x, sash.y);
+        await page.mouse.down();
+        for (let step = 1; step <= 10; step += 1) {
+          await page.mouse.move(sash.x + (400 * step) / 10, sash.y);
+        }
+        await page.mouse.up();
+        await sleep(WAIT.settleMs);
+      }
       const before = await measure();
       // A real click on the active Explorer tab folds the side bar (Lumino reacts to the pointer, not to a key event).
       const explorerCurrent = await page.evaluate(() => !!document.querySelector('#shell-tab-explorer-view-container.lm-mod-current'));
       if (explorerCurrent) await page.click('#shell-tab-explorer-view-container');
       await sleep(WAIT.settleMs);
       const after = await measure();
+      // The left tabs still shown after the fold, with their measured width and height.
+      const tabsAfterFold = await page.evaluate(() => [...document.querySelectorAll('.lm-TabBar.theia-app-left .lm-TabBar-tab')]
+        .filter((t) => !t.id.endsWith('-hidden'))
+        .map((t) => ({ width: t.offsetWidth, height: t.offsetHeight })));
       // A stray EXPLORER header: an element in the left side bar whose text is exactly EXPLORER and that has a box.
       const strayHeaderVisible = await page.evaluate(() => [...document.querySelectorAll('#theia-left-content-panel *')].some((el) =>
         el.textContent.trim() === 'EXPLORER' && el.offsetHeight > 0 && el.offsetWidth > 0));
@@ -245,6 +274,7 @@ async function main() {
         editorBefore: before.main,
         editorAfter: after.main,
         strayHeaderVisible,
+        tabsAfterFold,
       });
     });
 

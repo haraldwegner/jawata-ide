@@ -91,14 +91,17 @@ export function titleAboutReading({ slotImage, packageVersion, welcome, about })
 
 /**
  * ux-9: at first start the left side bar shows the Explorer with content; folding it makes the editor at least 300 px wider and
- * leaves no stray EXPLORER header in the folded left side bar.
+ * leaves no stray EXPLORER header in the folded left side bar. The left tabs measured after the fold must all have a width and a height.
  */
-export function explorerReading({ explorerShown, leftHasContent, editorBefore, editorAfter, strayHeaderVisible }) {
+export function explorerReading({ explorerShown, leftHasContent, editorBefore, editorAfter, strayHeaderVisible, tabsAfterFold }) {
   const fails = [];
   if (!explorerShown || !leftHasContent) fails.push('the left side bar is empty at first start');
   const gain = editorAfter - editorBefore;
   if (gain < 300) fails.push(`the editor grew by ${gain} px, less than 300`);
   if (strayHeaderVisible) fails.push('a stray EXPLORER header is visible in the folded left side bar');
+  if (tabsAfterFold.length === 0 || tabsAfterFold.some((t) => t.width === 0 || t.height === 0)) {
+    fails.push('the left tabs are not visible after the fold');
+  }
   return verdict('ux-9', fails.length > 0 ? fails.join('; ') : null);
 }
 

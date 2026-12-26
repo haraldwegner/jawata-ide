@@ -154,28 +154,85 @@ test('ux-5 FAILs an @theia extension name in the About text', () => {
   assert.ok(line.includes('@theia/'), line);
 });
 
+const SIX_TABS = Array.from({ length: 6 }, () => ({ width: 44, height: 48 }));
+
 // Replaced in window3: the three ux-9 tests that pinned leftWidth, foldedWidth, floor, editorGain and freedWidth (named in the evidence file).
 test('ux-9 is ok when the Explorer shows with content, the editor grew by 300 px or more and no stray EXPLORER header is shown', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false });
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: SIX_TABS });
   assert.equal(line, 'READ ux-9: ok');
 });
 
 test('ux-9 FAILs an editor that grew less than 300 px and names the 300', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 925, strayHeaderVisible: false });
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 925, strayHeaderVisible: false, tabsAfterFold: SIX_TABS });
   assert.ok(line.startsWith('READ ux-9: FAIL '), line);
   assert.ok(line.includes('less than 300'), line);
 });
 
 test('ux-9 FAILs a stray EXPLORER header in the folded left side bar and names it', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: true });
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: true, tabsAfterFold: SIX_TABS });
   assert.ok(line.startsWith('READ ux-9: FAIL '), line);
   assert.ok(line.includes('stray EXPLORER header'), line);
 });
 
 test('ux-9 FAILs an empty left panel and names it', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: false, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false });
+  const line = explorerReading({ explorerShown: true, leftHasContent: false, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: SIX_TABS });
   assert.ok(line.startsWith('READ ux-9: FAIL '), line);
   assert.ok(line.includes('empty'), line);
+});
+
+test('ux-9 FAILs when no left tab is visible after the fold and names it', () => {
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: [] });
+  assert.ok(line.startsWith('READ ux-9: FAIL '), line);
+  assert.ok(line.includes('the left tabs are not visible after the fold'), line);
+});
+
+test('ux-9 FAILs a left tab of zero width after the fold and names it', () => {
+  const tabs = SIX_TABS.map((t, i) => (i === 2 ? { width: 0, height: 48 } : t));
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: tabs });
+  assert.ok(line.startsWith('READ ux-9: FAIL '), line);
+  assert.ok(line.includes('the left tabs are not visible after the fold'), line);
+});
+
+test('ux-9 FAILs a left tab of zero height after the fold and names it', () => {
+  const tabs = SIX_TABS.map((t, i) => (i === 4 ? { width: 44, height: 0 } : t));
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: tabs });
+  assert.ok(line.startsWith('READ ux-9: FAIL '), line);
+  assert.ok(line.includes('the left tabs are not visible after the fold'), line);
+});
+
+test('scripts/ux-check.mjs opens a terminal before ux-2 reads the colours, and waits for its panel to have a height', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const ux2 = pointText(text, 'ux-2: the colours', "point(results, 'ux-2'");
+  assert.ok(ux2.includes('Terminal: Create New Terminal'), 'the ux-2 block does not run the Create New Terminal command');
+  assert.ok(ux2.includes('#theia-bottom-content-panel'), 'the ux-2 block does not read the bottom panel');
+  assert.ok(ux2.includes('waitForFunction'), 'the ux-2 block does not wait for the terminal');
+  const open = text.indexOf('Terminal: Create New Terminal');
+  const read = text.indexOf("point(results, 'ux-2'");
+  assert.ok(open >= 0 && open < read, 'the terminal is not opened before the ux-2 point');
+});
+
+test('the ux-9 point widens the left side bar by a mouse drag on its sash, and reads the left tabs after the fold', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const ux9 = pointText(text, "'ux-9'", "'ux-removed'");
+  for (const part of ['nextElementSibling', 'mouse.down', 'mouse.up', 'tabsAfterFold', '.lm-TabBar-tab']) {
+    assert.ok(ux9.includes(part), `the ux-9 point does not contain ${part}`);
+  }
+  const up = ux9.indexOf('mouse.up');
+  const before = ux9.indexOf('const before');
+  assert.ok(before >= 0 && up >= 0 && up < before, 'the sash drag does not end before the first measure');
+  const after = ux9.indexOf('const after');
+  assert.ok(after >= 0 && ux9.indexOf('tabsAfterFold') > after, 'the left tabs are not read after the fold');
+});
+
+test('the ux-9 point reads the left tabs after the first measure after the fold, and before the second click that reopens the bar', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const ux9 = pointText(text, "'ux-9'", "'ux-removed'");
+  const after = ux9.indexOf('const after');
+  const tabs = ux9.indexOf('const tabsAfterFold');
+  const folded = ux9.indexOf('const folded');
+  assert.ok(after >= 0 && tabs >= 0 && folded >= 0, 'the ux-9 point lacks const after, const tabsAfterFold or const folded');
+  assert.ok(tabs > after, 'the left tabs are read before the bar is folded');
+  assert.ok(tabs < folded, 'the left tabs are read after the bar is reopened');
 });
 
 test('the ux-9 point of scripts/ux-check.mjs reads offsetWidth and the EXPLORER header, and no longer reads foldedWidth', () => {
