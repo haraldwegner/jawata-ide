@@ -1,11 +1,12 @@
 // The window driver makes a new profile folder and a new HOME folder for every run, and removes both when the run ends.
 // These tests hold the folders' names, their emptiness, the leftover profile of an old run, and the removal.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
+import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 
 // Runs the body with its own parent folder under the temporary folder, and removes that folder at the end.
 function withParent(body) {
@@ -53,3 +54,92 @@ test('removing a run removes both its folders with the files inside, and a secon
   assert.equal(existsSync(folders.home), false, 'the home folder is still there');
   assert.doesNotThrow(() => removeRunFolders(folders), 'a second removal threw');
 }));
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Records when a child process has ended, and with which signal.
+function trackEnd(child) {
+  const ended = { done: false, signal: null };
+  child.on('exit', (code, signal) => {
+    ended.done = true;
+    ended.signal = signal;
+  });
+  return ended;
+}
+
+// Waits until the child has printed its first line, so its signal handlers are set before the test signals it.
+function waitForReady(child) {
+  return new Promise(resolve => child.stdout.once('data', resolve));
+}
+
+test('removing a run while another process keeps writing into its profile folder does not throw, and removes both folders', async () => {
+  const parent = mkdtempSync(join(tmpdir(), '28l-window-profile-test-'));
+  let writer = null;
+  try {
+    const folders = makeRunFolders(parent);
+    for (let i = 0; i < 300; i++) writeFileSync(join(folders.profile, `seed-${i}`), 'x');
+    writer = spawn(process.execPath, ['-e', "const fs=require('fs');const d=process.argv[1];const t=setInterval(()=>{try{fs.writeFileSync(d+'/w'+Date.now()+'-'+Math.random(),'x')}catch(e){}},5);setTimeout(()=>{clearInterval(t);process.exit(0)},1500);", folders.profile]);
+    const writerEnded = trackEnd(writer);
+    await delay(200);
+    assert.doesNotThrow(() => removeRunFolders(folders), 'the removal threw while the folder was being written');
+    while (!writerEnded.done) await delay(50);
+    assert.equal(existsSync(folders.profile), false, 'the profile folder is still there');
+    assert.equal(existsSync(folders.home), false, 'the home folder is still there');
+  } finally {
+    if (writer !== null) writer.kill('SIGKILL');
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('stopApp on a child that ends on SIGTERM answers true, the child has ended, and it took less than termMs', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
+  const ended = trackEnd(child);
+  try {
+    const started = Date.now();
+    const answer = await stopApp(child, () => ended.done, { termMs: 10000 });
+    assert.equal(answer, true, 'stopApp did not answer true');
+    assert.equal(ended.done, true, 'the child has not ended');
+    assert.ok(Date.now() - started < 10000, 'stopApp took the whole termMs');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('stopApp on a child that ignores SIGTERM answers true after the child ended by SIGKILL', async () => {
+  const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)"]);
+  const ended = trackEnd(child);
+  try {
+    await waitForReady(child);
+    const answer = await stopApp(child, () => ended.done, { termMs: 300, killMs: 3000 });
+    assert.equal(answer, true, 'stopApp did not answer true');
+    assert.equal(ended.done, true, 'the child has not ended');
+    assert.equal(ended.signal, 'SIGKILL', 'the child did not end by SIGKILL');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('stopApp when hasEnded already answers true does not signal the child and answers true', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
+  const ended = trackEnd(child);
+  try {
+    const answer = await stopApp(child, () => true);
+    assert.equal(answer, true, 'stopApp did not answer true');
+    await delay(300);
+    assert.equal(ended.done, false, 'stopApp signalled a child that had already ended');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('stopApp on a child that cannot be ended within termMs and killMs answers false', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
+  try {
+    const answer = await stopApp(child, () => false, { termMs: 200, killMs: 200 });
+    assert.equal(answer, false, 'stopApp answered true for a child that never ended');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});

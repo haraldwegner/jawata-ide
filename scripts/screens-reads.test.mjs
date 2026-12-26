@@ -1,7 +1,7 @@
 // Tests the pure readers of the Screens window check on sample values; no window, no process is started.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading } from './screens-reads.mjs';
+import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading, SCREENS_VIEW_QUERY, SCREENS_VIEW_HEADER, noPageReading } from './screens-reads.mjs';
 
 const TABS = ['Dashboard', 'Memory', 'Reporting', 'Seats', 'Workflow', 'Comments', 'Settings', 'Help'];
 const ORDER = [
@@ -107,4 +107,18 @@ test('screen-error: the banner text marker fails, a clean text passes', () => {
     /^READ screen-error: FAIL /,
   );
   assert.equal(screenErrorReading('Seats', 'Seats list 3 rows'), 'READ screen-error: ok');
+});
+
+test('the palette query and the part header name the Screens view', () => {
+  assert.equal(SCREENS_VIEW_QUERY, 'Focus on Jawata Screens View');
+  assert.equal(SCREENS_VIEW_HEADER, 'Jawata Screens');
+});
+
+test('no page reading names the point and lists the frame addresses it saw', () => {
+  assert.equal(
+    noPageReading('tabs', ['http://a', 'http://b']),
+    'READ screen-tabs: FAIL the Screens page frame was not found, no frame holds nav.nav-tabs; frames: http://a http://b',
+  );
+  assert.ok(noPageReading('app', []).endsWith('frames: (none)'));
+  assert.equal(noPageReading('app', []).includes(': ok'), false);
 });

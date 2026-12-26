@@ -1,26 +1,34 @@
-// The Screens window check (the window row `screens-check`): starts the built app, opens the Screens page, clicks each tab and
-// feeds the tab labels, each tab's frame text, and each of the 16 studio screens' marker to the readers of screens-reads.mjs.
-// Prints one READ line per point and exits 1 on any FAIL.
+// The Screens window check (the window row `screens-check`): starts the built app as ai-check.mjs does (stand-in agents only, a fresh
+// HOME and profile under /tmp), opens the Screens view, clicks each tab and feeds the tab labels, each tab's frame text, and each of
+// the 16 studio screens' marker to the readers of screens-reads.mjs. Prints one READ line per point and exits 1 on any FAIL.
 // Written and syntax-checked, NOT run: no window, no build. The test manager runs it under the window lock.
 //
 // GUESSES (inferred, to be confirmed on the first run):
-//  - the Screens frame: the frame that holds `nav.nav-tabs` (frameHolding of wizard-reads.mjs); the page when no frame holds it.
+//  - the way in: the palette query SCREENS_VIEW_QUERY (F1, type, Enter); as a fallback the view's part header SCREENS_VIEW_HEADER is
+//    clicked. The Screens view is the webview view jawataChat.screens (vscode/package.json:106-111), not the Theia shell.
+//  - the Screens frame: the frame that holds `nav.nav-tabs` (frameHolding of wizard-reads.mjs), searched for 30 s after each way in.
+//    When no frame holds it, every read is a `noPageReading` line that names the frames the driver saw.
 //  - the tab selector: `button.tab` of the Screens page (App.svelte lines 427-486).
 //  - the active tab: the button whose class list holds `active`.
-//  - the frame text: the text of the Screens frame body after the tab is clicked, read through the debug port.
+//  - the frame text: the text of the Screens frame body after the tab is clicked.
 //  - the 16 markers: the `SCREENS` entries of scripts/screens-reads.mjs, each read from its screen's own markup (line beside each entry).
 //  - the context menu: a right click on the first visible text field of the Dashboard tab, closed by Escape.
 //  - the About dialog: opened from the Help tab's About button, closed by its `button[aria-label="Close modal"]`.
 //  - the Delete all workspaces confirm dialog: opened only when its button is present and enabled, closed by Escape. The code never
 //    clicks the dialog's OK button (`.btn-confirm`), never presses Enter in that dialog, and never clicks any control that deletes,
 //    starts or stops anything.
-//  - the debug port 9347 and the app launch by the built electron binary, as java-check.mjs does.
+//  - the debug port 9347 and the app launch by the built electron binary, as ai-check.mjs does.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCREENS, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading } from './screens-reads.mjs';
-import { frameHolding } from './wizard-reads.mjs';
+import { SCREENS, SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY, noPageReading, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading } from './screens-reads.mjs';
+import { frameHolding, frameUrls, framesLine } from './wizard-reads.mjs';
+import { uxLaunchEnvironment } from './ux-reads.mjs';
+import { commentsLaunchArguments } from './comments-reads.mjs';
+import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
+import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
+import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
 
 const SHOTS = '/tmp/28l-screens-check';
 const APP_LOG = join(SHOTS, 'screens-app.log');
@@ -28,20 +36,12 @@ const DEBUG_PORT = 9347;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
-const WAIT = { debugPortMs: 120000, settleMs: 800 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500 };
 const TAB_SELECTOR = 'button.tab';
 const ACTIVE_CLASS = 'active';
 const TEXT_FIELD = 'input[type=text], input[type=search], input[type=url], input[type=email], input[type=number], input[type=password], input[type=tel], input:not([type]), textarea';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function importPuppeteer() {
-  try {
-    return await import('puppeteer-core');
-  } catch {
-    return null;
-  }
-}
 
 async function debugPortAnswers() {
   try {
@@ -68,8 +68,10 @@ async function markerFound(frame, marker) {
 }
 
 async function clickTab(frame, labels, tabName) {
+  const index = labels.indexOf(tabName);
+  if (index === -1) throw new Error(`no tab named ${tabName}; the tabs are ${JSON.stringify(labels)}`);
   const buttons = await frame.$$(TAB_SELECTOR);
-  await buttons[labels.indexOf(tabName)].click();
+  await buttons[index].click();
   await sleep(WAIT.settleMs);
 }
 
@@ -142,30 +144,107 @@ async function readScreen(screen, page, frame, labels) {
   return screenReading(screen.name, { found, text: await frameText(frame) });
 }
 
+/** The frame holding the Screens tab bar, searched every poll until the timeout; null when none holds it in time. */
+async function waitForScreensFrame(page, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const found = await frameHolding(page, 'nav.nav-tabs');
+    if (found) return found;
+    await sleep(WAIT.pollMs);
+  }
+  return null;
+}
+
+/** Clicks the Screens view's part header in the side bar; true when a part of that header text was found and clicked. */
+async function clickScreensHeader(page) {
+  return page.evaluate((header) => {
+    const part = [...document.querySelectorAll('.theia-view-container-part-header')].find((e) => e.textContent.trim() === header);
+    if (!part) return false;
+    part.click();
+    return true;
+  }, SCREENS_VIEW_HEADER);
+}
+
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
-  const results = [];
-  const puppeteer = await importPuppeteer();
-  if (!puppeteer) {
-    console.log('READ screens-check: FAIL puppeteer-core is not installed');
-    process.exit(1);
+  let puppeteer;
+  try {
+    puppeteer = await import('puppeteer-core');
+  } catch {
+    console.log('screens check: puppeteer-core cannot be imported');
+    return 2;
+  }
+  if (!existsSync(ELECTRON)) {
+    console.log(`screens check: no Electron binary at ${ELECTRON}; run npm install first`);
+    return 2;
   }
 
-  // Start the built app with the remote debugging port; its output goes to a log file, not to this console.
-  const app = spawn(ELECTRON, [ROOT, `--remote-debugging-port=${DEBUG_PORT}`], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
-  app.stdout.on('data', (chunk) => writeFileSync(APP_LOG, chunk, { flag: 'a' }));
-  app.stderr.on('data', (chunk) => writeFileSync(APP_LOG, chunk, { flag: 'a' }));
-
+  const folders = makeRunFolders('/tmp');
+  const results = [];
+  let child = null;
+  let ended = null;
+  let logFd = null;
+  let browser = null;
+  let code = 1;
   try {
-    const deadline = Date.now() + WAIT.debugPortMs;
-    while (!(await debugPortAnswers())) {
-      if (Date.now() > deadline) throw new Error(`no debug port on ${DEBUG_URL} within ${WAIT.debugPortMs} ms`);
+    // (a) the app environment: HOME at the run's home, PATH at one stand-in folder; a real agent program on it is refused.
+    const standIn = makeStandInPath(folders.home);
+    assertNoRealAgent(standIn, standIn);
+    const env = uxLaunchEnvironment(process.env, { home: folders.home, standIn });
+
+    // The app, with the debug port and the run's own profile; its output goes into the log file, not to this console.
+    logFd = openSync(APP_LOG, 'w');
+    child = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, null), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
+    closeSync(logFd);
+    logFd = null;
+    child.on('exit', (exitCode, signal) => { ended = { code: exitCode, signal }; });
+    const until = Date.now() + WAIT.debugPortMs;
+    while (ended === null && !(await debugPortAnswers())) {
+      if (Date.now() > until) throw new Error(`no debug port on ${DEBUG_URL} within ${WAIT.debugPortMs} ms`);
       await sleep(500);
     }
-    const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
-    const page = (await browser.pages()).find((candidate) => /screens/i.test(candidate.url())) ?? (await browser.pages())[0];
-    // The Screens frame: the frame that holds the tab bar; the page when none does.
-    const frame = (await frameHolding(page, 'nav.nav-tabs')) ?? page;
+    if (ended !== null) {
+      for (const line of appFailureBlock(ended.code, ended.signal, readFileSync(APP_LOG, 'utf8'))) results.push(line);
+      return 1;
+    }
+
+    browser = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
+    const pages = await browser.pages();
+    const index = pageChoice(pages.map((p) => p.url()));
+    if (index === -1) {
+      const all = [];
+      for (const p of pages) all.push({ url: p.url(), title: await p.title() });
+      for (const line of shellFailureBlock(all, [])) results.push(line);
+      results.push('READ screens-check: FAIL could not find the window');
+      return 1;
+    }
+    const page = pages[index];
+    await page.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
+    await sleep(WAIT.startMs);
+
+    // (b) open the Screens view: the palette query first; as a fallback the view's part header. The frame holding the tab bar is the one every later read uses.
+    await page.keyboard.press('F1');
+    await sleep(WAIT.settleMs);
+    await page.keyboard.type(SCREENS_VIEW_QUERY);
+    await page.keyboard.press('Enter');
+    let frame = await waitForScreensFrame(page, WAIT.screensMs);
+    if (frame === null && (await clickScreensHeader(page))) {
+      frame = await waitForScreensFrame(page, WAIT.screensMs);
+    }
+
+    // (c) no Screens frame: name the frames the driver saw, and give every line its FAIL.
+    if (frame === null) {
+      const urls = await frameUrls(page);
+      results.push(framesLine(urls));
+      results.push(noPageReading('tabs', urls));
+      for (const screen of SCREENS) results.push(noPageReading(screen.name, urls));
+      try {
+        await page.screenshot({ path: join(SHOTS, 'screens-check.png') });
+      } catch {
+        // the screenshot is for the next run's reading; its failure changes nothing here
+      }
+      return 1;
+    }
 
     // The tab labels, read once before any click.
     const labels = await frame.$$eval(TAB_SELECTOR, (buttons) => buttons.map((button) => button.textContent.trim()));
@@ -173,10 +252,10 @@ async function main() {
 
     // Each tab: click it, let it settle, read its frame text for the empty state and the error marker.
     const count = labels.length;
-    for (let index = 0; index < count; index += 1) {
-      const tabName = labels[index];
+    for (let tabIndex = 0; tabIndex < count; tabIndex += 1) {
+      const tabName = labels[tabIndex];
       const buttons = await frame.$$(TAB_SELECTOR);
-      await buttons[index].click();
+      await buttons[tabIndex].click();
       await sleep(WAIT.settleMs);
       const active = await frame.$$eval(TAB_SELECTOR, (buttons2, cls) => buttons2.find((b) => b.classList.contains(cls))?.textContent.trim() ?? '', ACTIVE_CLASS);
       const text = await frameText(frame);
@@ -191,15 +270,27 @@ async function main() {
     for (const screen of SCREENS) {
       await point(results, `screen-${screen.name}`, () => readScreen(screen, page, frame, labels));
     }
-    browser.disconnect();
+
+    // (f) a screenshot after the 16 lines are read, for the next run's reading.
+    try {
+      await page.screenshot({ path: join(SHOTS, 'screens-check.png') });
+    } catch {
+      // the screenshot is for the next run's reading; its failure changes nothing here
+    }
+    code = results.some((line) => line.includes(': FAIL ')) ? 1 : 0;
   } catch (error) {
     results.push(`READ screens-check: FAIL ${error.message}`);
+    code = 1;
   } finally {
-    app.kill();
+    // Every path prints its lines, the early returns included.
+    for (const line of results) console.log(line);
+    if (logFd !== null) closeSync(logFd);
+    if (browser !== null) await browser.disconnect();
+    // (e) the app ends (SIGTERM, then SIGKILL after the wait) before its run folders are removed.
+    if (child !== null) await stopApp(child, () => ended !== null);
+    removeRunFolders(folders);
   }
-
-  for (const line of results) console.log(line);
-  process.exit(results.some((line) => line.includes(': FAIL')) ? 1 : 0);
+  return code;
 }
 
-main();
+process.exitCode = await main();

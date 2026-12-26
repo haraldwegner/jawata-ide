@@ -34,6 +34,42 @@ export function redhatRefusedReading({ deployedIds, droppedFolderId }) {
   return verdict('java-redhat-refused', null);
 }
 
+// The user settings that point the jawata-java extension at a stand-in launcher: its command and the --lsp argument.
+export function javaServerSettings(launcherPath) {
+  return { 'jawataJava.server': { command: launcherPath, args: ['--lsp'] } };
+}
+
+// The text of a stand-in language server: a node script (shebang with the node path) that answers initialize and shutdown
+// over Content-Length framed messages on stdin, stays running while stdin is open, and exits 0 on end of input or exit.
+export function standInLauncherSource(nodePath) {
+  const lines = [
+    `#!${nodePath}`,
+    "let buffer = '';",
+    'const send = (obj) => {',
+    '  const body = JSON.stringify(obj);',
+    "  process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\n' + body);",
+    '};',
+    "process.stdin.setEncoding('utf8');",
+    "process.stdin.on('data', (chunk) => {",
+    '  buffer += chunk;',
+    '  for (;;) {',
+    "    const head = buffer.indexOf('\\r\\n\\r\\n');",
+    '    if (head === -1) return;',
+    "    const length = Number(/Content-Length: (\\d+)/i.exec(buffer.slice(0, head))[1]);",
+    '    if (buffer.length < head + 4 + length) return;',
+    '    const msg = JSON.parse(buffer.slice(head + 4, head + 4 + length));',
+    '    buffer = buffer.slice(head + 4 + length);',
+    "    if (msg.method === 'initialize') send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: {} } });",
+    "    else if (msg.method === 'shutdown') send({ jsonrpc: '2.0', id: msg.id, result: null });",
+    "    else if (msg.method === 'exit') process.exit(0);",
+    '  }',
+    '});',
+    "process.stdin.on('end', () => process.exit(0));",
+    'setInterval(() => {}, 1000);',
+  ];
+  return lines.join('\n') + '\n';
+}
+
 // java-sprint-name: the explorer parts hold `Jawata Sprint Manager` and none holds `Jawata Project Manager`.
 export function sprintNameReading({ parts }) {
   if (parts.includes('Jawata Project Manager')) return verdict('java-sprint-name', 'the old name Jawata Project Manager is shown');

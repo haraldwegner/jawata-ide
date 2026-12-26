@@ -40,8 +40,57 @@ test('ai-palette: a forbidden result fails, an empty control fails too, a non-em
   );
 });
 
-test('ai-chat-jawata: no jawata chat part fails, an empty frame text fails, a frame text holding Seats passes', () => {
-  assert.match(chatReading({ parts: ['Explorer'], frameText: 'Seats' }), /^READ ai-chat-jawata: FAIL /);
-  assert.match(chatReading({ parts: ['Jawata Chat'], frameText: '' }), /^READ ai-chat-jawata: FAIL /);
-  assert.equal(chatReading({ parts: ['Jawata Chat'], frameText: 'Seats' }), 'READ ai-chat-jawata: ok');
+test('ai-view: jawata own names pass (Agents and languages, Agent Control), AI Chat still fails naming it', () => {
+  assert.equal(
+    aiViewReading({ viewMenuEntries: ['Agents and languages'], sideBarParts: ['Chat', 'Agent Control'] }),
+    'READ ai-view: ok',
+  );
+  assert.match(aiViewReading({ viewMenuEntries: ['AI Chat'], sideBarParts: [] }), /^READ ai-view: FAIL .*AI Chat/);
+});
+
+test('ai-palette: jawata own focus commands pass, AI: Add local MCP config... fails, other agent names fail naming them', () => {
+  assert.equal(
+    aiPaletteReading({
+      queryAi: [],
+      queryAgent: ['Agent Control: Focus on Agent Control View', 'Explorer: Focus on Agents and languages View'],
+      control: ['Preferences: Open Settings (UI)'],
+    }),
+    'READ ai-palette: ok',
+  );
+  assert.match(
+    aiPaletteReading({ queryAi: ['AI: Add local MCP config...'], queryAgent: [], control: ['Preferences: Open Settings (UI)'] }),
+    /^READ ai-palette: FAIL /,
+  );
+  assert.match(
+    aiPaletteReading({ queryAi: [], queryAgent: ['Agent Configuration: Focus on Agent Configuration View'], control: ['Preferences: Open Settings (UI)'] }),
+    /^READ ai-palette: FAIL .*Agent Configuration/,
+  );
+  assert.match(
+    aiPaletteReading({ queryAi: [], queryAgent: ['Agent Control View'], control: ['Preferences: Open Settings (UI)'] }),
+    /^READ ai-palette: FAIL .*Agent Control View/,
+  );
+});
+
+test('ai-menus: an entry Agents and languages… passes, an entry Agents fails naming its menu', () => {
+  assert.equal(aiMenusReading({ menus: [{ menu: 'View', entries: ['Agents and languages…'] }] }), 'READ ai-menus: ok');
+  const bad = aiMenusReading({ menus: [{ menu: 'View', entries: ['Agents'] }] });
+  assert.match(bad, /^READ ai-menus: FAIL /);
+  assert.match(bad, /View/);
+});
+
+test('ai-chat-jawata: tabs without a jawata chat title fail with the tabs named', () => {
+  const bad = chatReading({ tabTitles: ['Explorer'], frameText: 'Seats' });
+  assert.match(bad, /^READ ai-chat-jawata: FAIL no jawata chat tab/);
+  assert.match(bad, /"Explorer"/);
+});
+
+test('ai-chat-jawata: a jawata chat tab with blank frame text fails with the empty-text line', () => {
+  assert.equal(
+    chatReading({ tabTitles: ['Explorer', 'jawata chat'], frameText: '   ' }),
+    'READ ai-chat-jawata: FAIL the jawata chat frame text is empty',
+  );
+});
+
+test('ai-chat-jawata: a jawata chat tab with frame text Connect an agent reads ok', () => {
+  assert.equal(chatReading({ tabTitles: ['Explorer', 'jawata chat'], frameText: 'Connect an agent' }), 'READ ai-chat-jawata: ok');
 });

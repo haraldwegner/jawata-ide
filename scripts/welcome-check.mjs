@@ -18,7 +18,7 @@ import { welcomeCommandsReading, welcomeListReading, welcomeStepsReading, WALKTH
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
-import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
+import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
 
 const SHOTS = '/tmp/28l-welcome-check';
@@ -193,7 +193,7 @@ async function main() {
     return 1;
   } finally {
     if (logFd !== null) closeSync(logFd);
-    if (child !== null && ended === null) child.kill();
+    if (child !== null) await stopApp(child, () => ended !== null);
     removeRunFolders(folders);
   }
 }

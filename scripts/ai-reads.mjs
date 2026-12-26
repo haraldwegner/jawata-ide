@@ -2,8 +2,19 @@
 // the palette, and that the only chat is jawata's own. Holds no file, network or window access; the driver (ai-check.mjs) feeds them what it read.
 import { FORBIDDEN_PALETTE_LABELS } from './window-reads.mjs';
 
-// A name is forbidden when it says AI or agent and does not name jawata (a jawata name is allowed).
+// jawata's own view and command names that say agent without the word jawata: the two views, the menu entry and the focus command
+// the window generates for one of them (`<container>: Focus on <view> View`, the container any text without a colon). Whole-name match only.
+const OWN_NAMES = ['Agents and languages', 'Agents and languages…', 'Agent Control'];
+const OWN_VIEWS = ['Agents and languages', 'Agent Control', 'Chat'];
+function ownName(name) {
+  if (OWN_NAMES.includes(name)) return true;
+  const focus = /^[^:]+: Focus on (.+) View$/.exec(name);
+  return focus !== null && OWN_VIEWS.includes(focus[1]);
+}
+
+// A name is forbidden when it says AI or agent and does not name jawata, and is not one of jawata's own names (a jawata name is allowed).
 function forbiddenName(name) {
+  if (ownName(name)) return false;
   const says = /\bAI\b/.test(name) || /\bagents?\b/i.test(name);
   return says && !/jawata/i.test(name);
 }
@@ -41,11 +52,11 @@ export function aiPaletteReading({ queryAi, queryAgent, control }) {
   return bad === undefined ? 'READ ai-palette: ok' : `READ ai-palette: FAIL forbidden command "${bad}"`;
 }
 
-// The parts of the window and the frame text of the jawata chat view. Assumption to confirm against the real chat view: its frame text
-// holds the word `seats` or `skills`.
-export function chatReading({ parts, frameText }) {
-  const hasChat = parts.some((part) => /jawata/i.test(part) && /chat/i.test(part));
-  if (!hasChat) return 'READ ai-chat-jawata: FAIL no jawata chat part in the window';
-  if (frameText.length === 0) return 'READ ai-chat-jawata: FAIL the jawata chat frame text is empty';
-  return /seats|skills/i.test(frameText) ? 'READ ai-chat-jawata: ok' : 'READ ai-chat-jawata: FAIL the frame text holds neither seats nor skills';
+// The side-bar tab titles of the window and the text of the chat view's frames. The chat is a webview, so its text comes from the frames,
+// not from a part element: a jawata chat tab must exist, and its frame text must not be blank.
+export function chatReading({ tabTitles, frameText }) {
+  const hasChat = tabTitles.some((title) => /jawata\s*chat/i.test(title));
+  if (!hasChat) return `READ ai-chat-jawata: FAIL no jawata chat tab in the window, the tabs are ${JSON.stringify(tabTitles)}`;
+  if (frameText.trim().length === 0) return 'READ ai-chat-jawata: FAIL the jawata chat frame text is empty';
+  return 'READ ai-chat-jawata: ok';
 }

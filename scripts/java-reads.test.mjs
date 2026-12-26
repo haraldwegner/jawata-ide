@@ -1,4 +1,8 @@
 // Tests the pure readers of the Java window check on sample values; no window, no process is started.
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -8,6 +12,8 @@ import {
   noJdtlsReading,
   redhatRefusedReading,
   sprintNameReading,
+  javaServerSettings,
+  standInLauncherSource,
 } from './java-reads.mjs';
 
 test('java-language: Plain Text fails and Java passes', () => {
@@ -55,4 +61,60 @@ test('java-sprint-name: only Jawata Project Manager fails', () => {
     sprintNameReading({ parts: ['Jawata Sprint Manager'] }),
     'READ java-sprint-name: ok',
   );
+});
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Reads one framed message (Content-Length header, blank line, JSON body) from a stream; the bodies are ASCII.
+function readFrame(stream) {
+  return new Promise((resolve) => {
+    let buffer = '';
+    const onData = (chunk) => {
+      buffer += chunk.toString('utf8');
+      const head = buffer.indexOf('\r\n\r\n');
+      if (head === -1) return;
+      const length = Number(/Content-Length: (\d+)/i.exec(buffer.slice(0, head))[1]);
+      if (buffer.length < head + 4 + length) return;
+      stream.off('data', onData);
+      resolve(JSON.parse(buffer.slice(head + 4, head + 4 + length)));
+    };
+    stream.on('data', onData);
+  });
+}
+
+test('javaServerSettings names the launcher as the server command with the --lsp argument', () => {
+  assert.deepEqual(javaServerSettings('/x/jawata-mcp'), {
+    'jawataJava.server': { command: '/x/jawata-mcp', args: ['--lsp'] },
+  });
+});
+
+test('standInLauncherSource starts with a shebang naming the node path, then a newline', () => {
+  assert.ok(standInLauncherSource('/usr/bin/node').startsWith('#!/usr/bin/node\n'));
+});
+
+test('the stand-in launcher answers initialize with a result, stays running while its input is open, and exits 0 when it ends', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'java-reads-launcher-'));
+  const file = join(dir, 'jawata-mcp');
+  writeFileSync(file, standInLauncherSource(process.execPath));
+  const child = spawn(process.execPath, [file], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const ended = { done: false, code: null };
+  child.on('exit', (code) => {
+    ended.done = true;
+    ended.code = code;
+  });
+  try {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'initialize', params: {} });
+    child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+    const reply = await readFrame(child.stdout);
+    assert.equal(reply.id, 7, 'the reply does not carry the request id');
+    assert.equal(typeof reply.result.capabilities, 'object', 'the reply has no result.capabilities object');
+    await delay(200);
+    assert.equal(ended.done, false, 'the stand-in ended while its input was open');
+    child.stdin.end();
+    while (!ended.done) await delay(50);
+    assert.equal(ended.code, 0, 'the stand-in did not exit with code 0');
+  } finally {
+    child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

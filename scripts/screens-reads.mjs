@@ -61,6 +61,16 @@ export const SCREENS = [
   { name: 'startupproblem', file: 'StartupProblem.svelte', tab: null, marker: { selector: '[role=alert] h1', text: 'jawata-studio could not read its settings' } }, // StartupProblem.svelte:8-9
 ];
 
+// The text typed into the command palette to open the Screens view, and the text of the view's part header.
+export const SCREENS_VIEW_QUERY = 'Focus on Jawata Screens View';
+export const SCREENS_VIEW_HEADER = 'Jawata Screens';
+
+// The Screens page was not found: the point names the screen, and the frame addresses the driver saw are listed.
+export function noPageReading(name, frameUrls) {
+  const frames = frameUrls.length === 0 ? '(none)' : frameUrls.join(' ');
+  return verdict(`screen-${name}`, `the Screens page frame was not found, no frame holds nav.nav-tabs; frames: ${frames}`);
+}
+
 // The screens with no way in from the page, or no way in that writes nothing: their exact line when the marker is not found.
 const NO_WAY_IN = {
   startupproblem: 'no way in from the page: StartupProblem',

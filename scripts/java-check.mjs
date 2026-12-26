@@ -3,19 +3,20 @@
 // Written and syntax-checked, NOT run: the test manager runs it under the window lock.
 //
 // GUESSES, to be confirmed on the first run:
-//  - the engine marker: JAWATA_ENGINE_MARKER defaults to `jawata-mcp`; confirm it against the engine's real command line.
+//  - the engine marker: JAWATA_ENGINE_MARKER defaults to `jawata-mcp`, the file name of the stand-in language server launcher
+//    (a node script in the run's HOME/bin), not a real engine's command line; the stand-in's process line holds the marker.
 //  - the way Hello.java is opened: Ctrl+P quick open with the absolute path, then Enter.
 //  - the status-bar language mode: the first status-bar item whose text is `Java` or `Plain Text`.
 //  - the view parts and explorer parts: the view-part headers of the page (the selector of ux-check.mjs).
 import { spawn, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { javaViewReading, languageModeReading, noJdtlsReading, redhatRefusedReading, serverCountReading, sprintNameReading } from './java-reads.mjs';
+import { javaServerSettings, javaViewReading, languageModeReading, noJdtlsReading, redhatRefusedReading, serverCountReading, sprintNameReading, standInLauncherSource } from './java-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
-import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
+import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 import { appFailureBlock, deployedPlugins, pageChoice, shellFailureBlock } from './window-reads.mjs';
 
 const SHOTS = '/tmp/28l-java-check';
@@ -26,7 +27,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const WAIT = { debugPortMs: 120000, shellMs: 120000, settleMs: 500, startMs: 3000, docMs: 15000 };
 const PART_HEADER_SELECTOR = '.theia-view-container-part-header';
-const STATUS_ITEM_SELECTOR = '.theia-statusbar .theia-statusbar-item';
+const STATUS_ITEM_SELECTOR = '#theia-statusBar .element';
 const ENGINE_MARKER = process.env.JAWATA_ENGINE_MARKER || 'jawata-mcp';
 const DROPPED_FOLDER_ID = 'redhat.java';
 
@@ -96,10 +97,17 @@ async function main() {
   try {
     // (1) the app environment: HOME at the run's home, PATH at one stand-in folder; a real agent program on it is refused.
     const standIn = makeStandInPath(folders.home);
+    // The stand-in language server: its file name carries the engine marker, so its process line holds it; the app's user settings point at it.
+    const launcher = join(folders.home, 'bin', 'jawata-mcp');
+    mkdirSync(join(folders.home, 'bin'), { recursive: true });
+    writeFileSync(launcher, standInLauncherSource(process.execPath), { mode: 0o755 });
+    const configDir = join(folders.home, '.theia');
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify(javaServerSettings(launcher)));
     let env;
     try {
       assertNoRealAgent(standIn, standIn);
-      env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_PLUGINS: `local-dir:${plugins}` };
+      env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_PLUGINS: `local-dir:${plugins}`, THEIA_CONFIG_DIR: configDir };
     } catch (error) {
       console.log(`java check: could not start the app environment: ${error.message}`);
       return 1;
@@ -167,6 +175,16 @@ async function main() {
       return sprintNameReading({ parts });
     });
 
+    // DIAG lines show what the status bar and the editors held, for the next run's reading; they never change the exit code.
+    try {
+      const statusItems = await page.$$eval(STATUS_ITEM_SELECTOR, (els) => els.map((e) => e.textContent.trim()));
+      console.log(`DIAG status-bar: ${JSON.stringify(statusItems)}`);
+      const tabLabels = await page.$$eval('.lm-TabBar-tabLabel', (els) => els.map((e) => e.textContent.trim()));
+      console.log(`DIAG editor-tabs: ${JSON.stringify(tabLabels)}`);
+      await page.screenshot({ path: join(SHOTS, 'java-check.png') });
+    } catch {
+      // a failed DIAG read or screenshot is not a FAIL of the check
+    }
     for (const line of results) console.log(line);
     await browser.disconnect();
     return results.some((line) => line.includes(': FAIL ')) ? 1 : 0;
@@ -175,8 +193,9 @@ async function main() {
     return 1;
   } finally {
     if (logFd !== null) closeSync(logFd);
-    if (child !== null && ended === null) child.kill();
+    if (child !== null) await stopApp(child, () => ended !== null);
     removeRunFolders(folders);
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 

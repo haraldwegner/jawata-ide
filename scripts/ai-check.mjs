@@ -2,6 +2,8 @@
 // the five points of the ai-check row (ai-view, ai-settings, ai-menus, ai-palette, ai-chat-jawata) and judges each with the pure readers of
 // ai-reads.mjs. Prints one READ line per point and exits 1 on any FAIL. Written in this stage, NOT run: the test manager runs it under the window lock.
 // Selectors marked "inferred" are read from the app's structure (Lumino and Theia class names), not from a run; the first run settles them.
+// The jawata chat is a webview: its tab is found among the side-bar tabs (.lm-TabBar-tab), clicked, and its text read from the page's frames.
+// That tab and frame reading is inferred too, and the DIAG lines print what it found for the next run.
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -10,7 +12,7 @@ import { aiViewReading, aiSettingsReading, aiMenusReading, aiPaletteReading, cha
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
-import { makeRunFolders } from './window-profile.mjs';
+import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
 
 const SHOTS = '/tmp/28l-ai-check';
@@ -164,17 +166,39 @@ async function main() {
       return aiPaletteReading({ queryAi, queryAgent, control });
     });
 
-    // ai-chat-jawata: the part names of the window and the frame text of the jawata chat view (inferred selectors).
+    // ai-chat-jawata: the side-bar tab titles, then the jawata chat tab is clicked, and the chat is read from the text of the frames of the page:
+    // the chat is a webview in nested frames, and a frame whose evaluate throws is skipped (inferred selectors).
+    let tabTitles = [];
+    let frameText = '';
     await point(results, 'ai-chat-jawata', async () => {
-      const parts = await page.evaluate(() => [...document.querySelectorAll('.theia-view-container-part-header')]
-        .map((e) => e.textContent.trim()));
-      const frameText = await page.evaluate(() => {
-        const part = [...document.querySelectorAll('.theia-view-container-part')]
-          .find((p) => /jawata/i.test(p.textContent) && /chat/i.test(p.textContent));
-        return part ? (part.innerText || '') : '';
-      });
-      return chatReading({ parts, frameText });
+      tabTitles = await page.evaluate(() => [...document.querySelectorAll('.lm-TabBar-tab')]
+        .map((e) => `${e.getAttribute('title') ?? ''} ${e.textContent ?? ''}`.trim()));
+      const index = tabTitles.findIndex((title) => /jawata\s*chat/i.test(title));
+      if (index !== -1) {
+        await page.evaluate((i) => { [...document.querySelectorAll('.lm-TabBar-tab')][i]?.click(); }, index);
+        await sleep(WAIT.settleMs + 1500);
+      }
+      const texts = [];
+      for (const frame of page.frames()) {
+        if (frame === page.mainFrame()) continue;
+        try {
+          texts.push(await frame.evaluate(() => document.body.innerText));
+        } catch {
+          // a frame that cannot be evaluated is skipped
+        }
+      }
+      frameText = texts.join('\n');
+      return chatReading({ tabTitles, frameText });
     });
+
+    // DIAG lines: what the tabs and the chat frames showed, for the next run to settle the selectors. They never carry `: FAIL `.
+    console.log(`DIAG chat-tabs: ${JSON.stringify(tabTitles)}`);
+    console.log(`DIAG chat-frame-text: ${frameText.slice(0, 200).replace(/\n/g, ' ')}`);
+    try {
+      await page.screenshot({ path: join(SHOTS, 'ai-check.png') });
+    } catch {
+      // the screenshot is for the next run's reading; its failure changes nothing here
+    }
 
     for (const line of results) console.log(line);
     await browser.disconnect();
@@ -183,8 +207,9 @@ async function main() {
     console.log(`ai check: ${error.message}`);
     return 1;
   } finally {
-    if (child && ended === null) child.kill('SIGTERM');
     if (logFd !== null) closeSync(logFd);
+    if (child) await stopApp(child, () => ended !== null);
+    removeRunFolders(folders);
   }
 }
 
