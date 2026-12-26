@@ -13,3 +13,11 @@ test('window-check.mjs selects the extensions search input inside .theia-vsx-ext
 test('window-check.mjs does not select by the old extensions-search-container name', () => {
   assert.ok(!source.includes('extensions-search-container'), 'window-check.mjs still names extensions-search-container');
 });
+
+test('window-check.mjs reads each extension row by its name element alone', () => {
+  assert.ok(source.includes("e.querySelector('.name')"), "window-check.mjs does not read each extension row by e.querySelector('.name')");
+});
+
+test('window-check.mjs reads the About dialog including its title in .dialogBlock', () => {
+  assert.ok(source.includes('.dialogBlock'), 'window-check.mjs does not name .dialogBlock, so the About reading misses the dialog title');
+});

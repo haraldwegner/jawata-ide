@@ -79,7 +79,7 @@ async function readExtensions(page) {
   await page.waitForSelector(SEL.extSearch, { timeout: WAIT.uiMs });
   await page.type(SEL.extSearch, BUILTIN_QUERY);
   await sleep(WAIT.uiMs / 10);
-  const texts = await page.$$eval(SEL.extRow, (els) => els.map((e) => e.innerText));
+  const texts = await page.$$eval(SEL.extRow, (els) => els.map((e) => (e.querySelector('.name') ? e.querySelector('.name').innerText : e.innerText)));
   return texts.flatMap((t) => t.split('\n')).map((l) => l.trim()).filter((l) => l.length > 0);
 }
 
@@ -88,7 +88,7 @@ async function readAbout(page) {
   await page.keyboard.type('About');
   await page.keyboard.press(KEYS.confirm);
   await page.waitForSelector(SEL.aboutDialog, { timeout: WAIT.uiMs });
-  const text = await page.$eval(SEL.aboutDialog, (e) => e.innerText);
+  const text = await page.$eval('.dialogBlock', (e) => e.innerText);
   await page.keyboard.press(KEYS.close);
   return text;
 }
