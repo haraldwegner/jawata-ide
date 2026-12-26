@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, diagLine, menuItemIn, markdownDiagLine, wizardDiagLine, paintedColour, screensErrorReading, screensButtonsReading, wizardTitlesReading } from './ux-reads.mjs';
+import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, diagLine, menuItemIn, markdownDiagLine, wizardDiagLine, wizardPageOf, wizardTitledButtonsOf, paintedColour, screensErrorReading, screensButtonsReading, wizardTitlesReading } from './ux-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
 import { commentsLaunchArguments, frameWithButton, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed, unfoldScreensView, openExplorer } from './comments-reads.mjs';
 import { WIZARD_COMMAND_LABEL } from './wizard-reads.mjs';
@@ -139,6 +139,38 @@ async function main() {
       await page.keyboard.type(text);
       await sleep(WAIT.settleMs);
     };
+    // The boxes of the menu items and the mouse click at a box's centre: the Lumino menu reacts to the mouse, not to a key.
+    const boxesOf = (selector) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => {
+      const b = e.getBoundingClientRect();
+      return { text: (e.innerText || e.textContent || '').trim(), x: b.x, y: b.y, width: b.width, height: b.height };
+    }), selector);
+    const clickBox = (box) => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    // Every frame of the page: its body text, the text of its buttons and its titled buttons ({ text, title }), read once per call.
+    const readFrames = async () => {
+      const read = [];
+      for (const frame of page.frames()) {
+        let text;
+        try {
+          text = await frame.evaluate(() => (document.body ? document.body.innerText : ''));
+        } catch {
+          text = 'unreadable';
+        }
+        let buttons;
+        try {
+          buttons = await frame.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.innerText.trim()));
+        } catch {
+          buttons = [];
+        }
+        let titled;
+        try {
+          titled = await frame.evaluate(() => [...document.querySelectorAll('button')].map((b) => ({ text: b.innerText, title: b.getAttribute('title') ?? '' })));
+        } catch {
+          titled = [];
+        }
+        read.push({ id: frame.name() || frame.url().slice(0, 60), text, buttons, titled });
+      }
+      return read;
+    };
 
     // ux-1: the left icon row, every tab shown and no overflow menu (inferred selectors)
     // The state of the left side bar, read in one evaluate: the shape diagLine prints.
@@ -194,19 +226,32 @@ async function main() {
       }, sel);
       return chain === null ? 'not shown' : paintedColour(chain);
     };
-    // The terminal is opened first, so that the bottom panel has a height for the reading below.
-    await typePalette('Terminal: Create New Terminal');
-    await pressKey('Enter');
+    // The terminal is opened through the menu bar (Terminal, New Terminal) first, so that the bottom panel has an element for the reading below.
+    let terminalOpened = true;
     try {
-      await page.waitForFunction(() => document.querySelector('#theia-bottom-content-panel')?.offsetHeight > 0, { timeout: WAIT.docMs });
+      const terminalMenu = menuItemIn(await boxesOf('.lm-MenuBar-item'), 'Terminal');
+      if (terminalMenu === null) throw new Error('the menu bar has no Terminal item');
+      await clickBox(terminalMenu);
       await sleep(WAIT.settleMs);
-    } catch {
-      console.log('DIAG ux-2: the terminal did not open');
+      const newTerminal = menuItemIn(await boxesOf('.lm-Menu-item'), 'New Terminal');
+      if (newTerminal === null) throw new Error('the Terminal menu has no New Terminal item');
+      await clickBox(newTerminal);
+      try {
+        await page.waitForSelector('#theia-bottom-content-panel .terminal-container, #theia-bottom-content-panel .xterm', { timeout: WAIT.docMs });
+        await sleep(WAIT.settleMs);
+      } catch {
+        terminalOpened = false;
+        console.log('DIAG ux-2: no terminal element appeared within 15 seconds');
+      }
+    } catch (error) {
+      terminalOpened = false;
+      console.log(`DIAG ux-2: the terminal did not open: ${error.message}`);
     }
     await point(results, 'ux-2', async () => backgroundReading({
       main: await paintedAt('#theia-main-content-panel'),
       left: await paintedAt('#theia-left-content-panel'),
       bottom: await paintedAt('#theia-bottom-content-panel'),
+      terminalOpened,
     }));
 
     // ux-5: the slot image, the welcome page and the About dialog, the version line (inferred selectors for the two pages)
@@ -228,53 +273,43 @@ async function main() {
       return titleAboutReading({ slotImage, packageVersion, welcome, about });
     });
 
-    // ux-9: the Explorer at first start, then the left side bar folded (Ctrl+B, inferred), the strip's floor, the editor's gain
+    // ux-9: at first start the Explorer shows; a click on its active tab folds the left side bar; the bar's width, the editor's width
+    // and the right bar are read with it folded; Ctrl+B brings the bar back and the left tabs are read in their row.
     await point(results, 'ux-9', async () => {
-      const measure = () => page.evaluate(() => ({
-        main: document.querySelector('#theia-main-content-panel').offsetWidth,
+      const first = await page.evaluate(() => ({
         content: document.querySelector('#theia-left-content-panel').innerText.trim().length,
         explorerShown: !!document.querySelector('.lm-TabBar.theia-app-left .lm-mod-current'),
       }));
-      // The left side bar is widened first by a real drag of its sash (the split handle after the panel), 400 px to the right.
-      const sash = await page.evaluate(() => {
-        const handle = document.querySelector('#theia-left-content-panel').nextElementSibling;
-        if (!handle) return null;
-        const box = handle.getBoundingClientRect();
-        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-      });
-      if (sash) {
-        await page.mouse.move(sash.x, sash.y);
-        await page.mouse.down();
-        for (let step = 1; step <= 10; step += 1) {
-          await page.mouse.move(sash.x + (400 * step) / 10, sash.y);
-        }
-        await page.mouse.up();
-        await sleep(WAIT.settleMs);
-      }
-      const before = await measure();
-      // A real click on the active Explorer tab folds the side bar (Lumino reacts to the pointer, not to a key event).
       const explorerCurrent = await page.evaluate(() => !!document.querySelector('#shell-tab-explorer-view-container.lm-mod-current'));
       if (explorerCurrent) await page.click('#shell-tab-explorer-view-container');
       await sleep(WAIT.settleMs);
-      const after = await measure();
-      // The left tabs still shown after the fold, with their measured width and height.
-      const tabsAfterFold = await page.evaluate(() => [...document.querySelectorAll('.lm-TabBar.theia-app-left .lm-TabBar-tab')]
-        .filter((t) => !t.id.endsWith('-hidden'))
-        .map((t) => ({ width: t.offsetWidth, height: t.offsetHeight })));
-      // A stray EXPLORER header: an element in the left side bar whose text is exactly EXPLORER and that has a box.
-      const strayHeaderVisible = await page.evaluate(() => [...document.querySelectorAll('#theia-left-content-panel *')].some((el) =>
-        el.textContent.trim() === 'EXPLORER' && el.offsetHeight > 0 && el.offsetWidth > 0));
-      // The same tab again reopens the side bar for the points that follow.
-      const folded = await page.evaluate(() => !!document.querySelector('#theia-left-content-panel.theia-mod-collapsed'));
-      if (folded) await page.click('#shell-tab-explorer-view-container');
+      const folded = await page.evaluate(() => {
+        const split = document.querySelector('#theia-left-right-split-panel');
+        const handles = split ? [...split.children].filter((c) => c.classList.contains('lm-SplitPanel-handle') && !c.classList.contains('lm-mod-hidden')) : [];
+        return {
+          leftHiddenWidth: document.querySelector('#theia-left-content-panel').offsetWidth,
+          editorHidden: document.querySelector('#theia-main-content-panel').offsetWidth,
+          innerWidth: window.innerWidth,
+          rightBarWidth: document.querySelector('#theia-right-content-panel')?.offsetWidth ?? 0,
+          margins: window.innerWidth - (split ? split.offsetWidth : 0) + handles.reduce((sum, h) => sum + h.offsetWidth, 0),
+        };
+      });
+      await page.keyboard.down('Control');
+      await page.keyboard.press('b');
+      await page.keyboard.up('Control');
       await sleep(WAIT.settleMs);
+      const tabsAfterToggle = await page.evaluate(() => [...document.querySelectorAll('.lm-TabBar.theia-app-left .lm-TabBar-tab')].map((t) => ({
+        label: t.textContent.trim(),
+        hidden: t.classList.contains('lm-mod-invisible'),
+        top: t.getBoundingClientRect().top,
+        width: t.offsetWidth,
+        height: t.offsetHeight,
+      })));
       return explorerReading({
-        explorerShown: before.explorerShown,
-        leftHasContent: before.content > 0,
-        editorBefore: before.main,
-        editorAfter: after.main,
-        strayHeaderVisible,
-        tabsAfterFold,
+        explorerShown: first.explorerShown,
+        leftHasContent: first.content > 0,
+        ...folded,
+        tabsAfterToggle,
       });
     });
 
@@ -332,12 +367,7 @@ async function main() {
         console.log(markdownDiagLine(visible));
         throw new Error(`the Open File step did not finish: ${step}`);
       };
-      // File is opened through the menu bar: the Lumino menu reacts to the mouse, so each item is clicked at its centre.
-      const boxesOf = (selector) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => {
-        const b = e.getBoundingClientRect();
-        return { text: (e.innerText || e.textContent || '').trim(), x: b.x, y: b.y, width: b.width, height: b.height };
-      }), selector);
-      const clickBox = (box) => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      // File is opened through the menu bar, each item clicked at its centre (boxesOf and clickBox are defined in main).
       const fileItem = menuItemIn(await boxesOf('.lm-MenuBar-item'), 'File');
       if (fileItem === null) throw new Error('the menu bar has no File item');
       await clickBox(fileItem);
@@ -405,35 +435,27 @@ async function main() {
       }, WIZARD_SELECTOR, PART_HEADER_SELECTOR);
       if (folded > 0) await sleep(WAIT.settleMs);
       if ((await unfoldWizardView(page, WIZARD_SELECTOR)) === 'click') await sleep(WAIT.settleMs);
-      const frames = [];
-      for (const frame of page.frames()) {
-        let text;
-        try {
-          text = await frame.evaluate(() => (document.body ? document.body.innerText : ''));
-        } catch {
-          text = 'unreadable';
-        }
-        frames.push({ id: frame.name() || frame.url().slice(0, 60), text });
+      let frames = await readFrames();
+      const until = Date.now() + WAIT.docMs;
+      while (!frames.some((f) => f.buttons.includes('Install or update jawata')) && Date.now() < until) {
+        await sleep(WAIT.settleMs);
+        frames = await readFrames();
       }
       console.log(wizardDiagLine(frames));
-      const until = Date.now() + WAIT.docMs;
-      let frame = null;
-      while (frame === null && Date.now() < until) {
-        frame = await frameWithButton(page, 'Install or update jawata');
-        if (frame === null) await sleep(WAIT.settleMs);
-      }
-      if (frame === null) return wizardTextReading({ pageText: '', buttons: [] });
-      return wizardTextReading({
-        pageText: await frame.evaluate(() => document.body.innerText),
-        buttons: await frame.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.innerText.trim())),
-      });
+      return wizardTextReading(wizardPageOf(frames));
     });
 
     // ux-wizard-titles: the titles of the two wizard buttons, in the frame that holds the Install or update jawata button
     await point(results, 'ux-wizard-titles', async () => {
-      const frame = await frameWithButton(page, 'Install or update jawata');
-      const buttons = frame === null ? [] : await frame.evaluate(() => [...document.querySelectorAll('button')].map((b) => ({ text: b.innerText, title: b.getAttribute('title') ?? '' })));
-      return wizardTitlesReading({ buttons });
+      const until = Date.now() + WAIT.docMs;
+      let frames = await readFrames();
+      while (wizardTitledButtonsOf(frames).length === 0 && Date.now() < until) {
+        await sleep(WAIT.settleMs);
+        frames = await readFrames();
+      }
+      const chosen = wizardTitledButtonsOf(frames);
+      console.log(`DIAG ux-wizard-titles: ${JSON.stringify(chosen)}`);
+      return wizardTitlesReading({ buttons: chosen });
     });
 
     // ux-sprint: the view part names (inferred selectors)

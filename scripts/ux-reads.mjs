@@ -61,7 +61,8 @@ export function paintedColour(chain) {
 }
 
 /** ux-2: the left and bottom panels have the background colour of the main panel. */
-export function backgroundReading({ main, left, bottom }) {
+export function backgroundReading({ main, left, bottom, terminalOpened = true }) {
+  if (!terminalOpened) return verdict('ux-2', 'the terminal did not open: no terminal element appeared within 15 seconds');
   const other = [['left', left], ['bottom', bottom]].filter(([, colour]) => spaceless(colour) !== spaceless(main));
   if (other.length === 0) return verdict('ux-2', null);
   return verdict('ux-2', `${other.map(([name, colour]) => `${name} ${colour}`).join(', ')}, main ${main}`);
@@ -90,19 +91,26 @@ export function titleAboutReading({ slotImage, packageVersion, welcome, about })
 }
 
 /**
- * ux-9: at first start the left side bar shows the Explorer with content; folding it makes the editor at least 300 px wider and
- * leaves no stray EXPLORER header in the folded left side bar. The left tabs measured after the fold must all have a width and a height.
+ * ux-9: at first start the left side bar shows the Explorer with content; once folded it is hidden (0 px), the editor is as wide as
+ * the window less the right bar and the margins (2 px tolerance); after Ctrl+B the left tabs are all shown in one row (tops within 2 px).
  */
-export function explorerReading({ explorerShown, leftHasContent, editorBefore, editorAfter, strayHeaderVisible, tabsAfterFold }) {
+export function explorerReading({ explorerShown, leftHasContent, leftHiddenWidth, editorHidden, innerWidth, rightBarWidth, margins, tabsAfterToggle }) {
   const fails = [];
   if (!explorerShown || !leftHasContent) fails.push('the left side bar is empty at first start');
-  const gain = editorAfter - editorBefore;
-  if (gain < 300) fails.push(`the editor grew by ${gain} px, less than 300`);
-  if (strayHeaderVisible) fails.push('a stray EXPLORER header is visible in the folded left side bar');
-  if (tabsAfterFold.length === 0 || tabsAfterFold.some((t) => t.width === 0 || t.height === 0)) {
-    fails.push('the left tabs are not visible after the fold');
-  }
+  if (leftHiddenWidth !== 0) fails.push(`the left side bar is not hidden after the fold: it is ${leftHiddenWidth} px wide`);
+  const expected = editorWidthWithLeftHidden({ innerWidth, rightBarWidth, margins });
+  if (Math.abs(editorHidden - expected) > 2) fails.push(`the editor is ${editorHidden} px wide with the bar hidden, expected ${expected}`);
+  const tops = tabsAfterToggle.map((tab) => tab.top);
+  const oneRow = tabsAfterToggle.length > 0
+    && tabsAfterToggle.every((tab) => !tab.hidden && tab.width !== 0 && tab.height !== 0)
+    && Math.max(...tops) - Math.min(...tops) <= 2;
+  if (!oneRow) fails.push('the left tabs are not all shown in one row after Ctrl+B');
   return verdict('ux-9', fails.length > 0 ? fails.join('; ') : null);
+}
+
+/** The editor's width with the left side bar hidden: the window width less the right bar and the margins. */
+export function editorWidthWithLeftHidden({ innerWidth, rightBarWidth, margins }) {
+  return innerWidth - rightBarWidth - margins;
 }
 
 /** ux-removed: no Collaborate in the status bar, no Memory Inspector in the right side bar, no Testing in the left side bar. */
@@ -142,6 +150,32 @@ export function wizardTextReading({ pageText, buttons }) {
     if (page.includes(secret)) fails.push(`${secret} is on the page`);
   }
   return verdict('ux-wizard', fails.length > 0 ? fails.join('; ') : null);
+}
+
+/**
+ * The page the wizard reading judges, from the frames the driver read: the collapsed text of the first frame that holds the no-engine
+ * line, else of the first frame that holds the install button, else ''; and the buttons of every frame, collapsed.
+ */
+export function wizardPageOf(frames) {
+  const collapsedFrames = frames.map((frame) => ({ text: collapsed(frame.text), buttons: frame.buttons.map(collapsed) }));
+  const withLine = collapsedFrames.find((frame) => frame.text.includes(WIZARD_LINE));
+  const withButton = collapsedFrames.find((frame) => frame.buttons.includes(WIZARD_BUTTON));
+  const pageText = withLine ? withLine.text : withButton ? withButton.text : '';
+  return { pageText, buttons: collapsedFrames.flatMap((frame) => frame.buttons) };
+}
+
+/**
+ * The titled buttons of the wizard's frame: the first frame with the wizard line, else the first frame with both wizard buttons,
+ * else the first frame with the install button, else []. Each frame carries `titled`: its buttons as { text, title }.
+ */
+export function wizardTitledButtonsOf(frames) {
+  const texts = (frame) => frame.titled.map((button) => collapsed(button.text));
+  const withLine = frames.find((frame) => collapsed(frame.text).includes(WIZARD_LINE));
+  if (withLine) return withLine.titled;
+  const withBoth = frames.find((frame) => WIZARD_TITLED_BUTTONS.every((name) => texts(frame).includes(name)));
+  if (withBoth) return withBoth.titled;
+  const withInstall = frames.find((frame) => texts(frame).includes(WIZARD_BUTTON));
+  return withInstall ? withInstall.titled : [];
 }
 
 /** ux-sprint: a view part named Jawata Sprint Manager is there. */

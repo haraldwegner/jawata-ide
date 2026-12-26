@@ -1,9 +1,10 @@
 // The jawata side bars: the vertical activity bar sits on top of the left side bar and the right activity bar on top of the right side bar.
 // Theia's side panel handler is replaced through its own binding; no file inside Theia's packages is edited.
 import { SidePanelHandler } from '@theia/core/lib/browser/shell';
-import { ApplicationShell, FrontendApplicationContribution, StorageService } from '@theia/core/lib/browser';
+import { ApplicationShell, CommonMenus, FrontendApplicationContribution, KeybindingContribution, StorageService } from '@theia/core/lib/browser';
+import { MenuContribution } from '@theia/core/lib/common/menu';
 import { ContainerModule, injectable, inject, decorate } from '@theia/core/shared/inversify';
-import { layoutFor, firstOverflowingTab, stripFloorWidth, defaultLeftWidth, leftStartPlan, foldedLeftWidth, foldedMaxWidthStyle, LAYOUT_CSS } from './layout-decision.js';
+import { layoutFor, firstOverflowingTab, stripFloorWidth, defaultLeftWidth, leftStartPlan, wholeBarHidden, TOGGLE_LEFT_COMMAND_ID, TOGGLE_LEFT_KEYBINDING, LAYOUT_CSS } from './layout-decision.js';
 
 // The id of Theia's Explorer view container (node_modules/@theia/navigator/lib/browser/navigator-widget-factory.js line 23).
 const EXPLORER_VIEW_CONTAINER_ID = 'explorer-view-container';
@@ -54,16 +55,22 @@ class JawataSidePanelHandler extends SidePanelHandler {
     }
     const collapsed = this.container.hasClass('theia-mod-collapsed');
     const counts = { tabCount: this.tabBar.titles.length, menuCount: this.jawataMenus ?? 0, tabWidth: TAB_WIDTH };
-    // A folded left side bar keeps the icon row's width only, so the editor takes the freed width.
-    const floor = collapsed && this.side === 'left' ? foldedLeftWidth({ tabCount: counts.tabCount }) : stripFloorWidth({ collapsed, ...counts });
+    const floor = stripFloorWidth({ collapsed, ...counts });
     this.jawataStrip.style.minWidth = floor + 'px';
-    this.container.node.style.maxWidth = foldedMaxWidthStyle({ collapsed, side: this.side, tabCount: counts.tabCount });
     this.container.fit();
   }
 
   refresh() {
+    // Theia's refresh sizes a shown container, so a left bar with a current tab is shown before it runs.
+    if (this.side === 'left' && this.tabBar.currentTitle !== null) {
+      this.container.setHidden(false);
+    }
     super.refresh();
     this.applyStripFloor();
+    // A collapsed left side bar hides the whole bar, its icon row included; Ctrl+B and the View entry bring it back.
+    if (wholeBarHidden({ side: this.side, collapsed: this.tabBar.currentTitle === null })) {
+      this.container.setHidden(true);
+    }
   }
 
   addTopMenu(menu) {
@@ -103,6 +110,18 @@ decorate(injectable(), JawataStartContribution);
 decorate(inject(ApplicationShell), JawataStartContribution, 0);
 decorate(inject(StorageService), JawataStartContribution, 1);
 
+// Theia's own command that folds and unfolds the left panel is given a key and a View menu entry; Theia has neither.
+class JawataToggleLeftContribution {
+  registerKeybindings(keybindings) {
+    keybindings.registerKeybinding({ command: TOGGLE_LEFT_COMMAND_ID, keybinding: TOGGLE_LEFT_KEYBINDING });
+  }
+
+  registerMenus(menus) {
+    menus.registerMenuAction(CommonMenus.VIEW_APPEARANCE_SUBMENU_BAR, { commandId: TOGGLE_LEFT_COMMAND_ID, order: '0' });
+  }
+}
+decorate(injectable(), JawataToggleLeftContribution);
+
 if (typeof document !== 'undefined' && !document.getElementById('jawata-layout')) {
   const style = document.createElement('style');
   style.id = 'jawata-layout';
@@ -113,4 +132,7 @@ if (typeof document !== 'undefined' && !document.getElementById('jawata-layout')
 export default new ContainerModule((bind, unbind, isBound, rebind) => {
   rebind(SidePanelHandler).to(JawataSidePanelHandler);
   bind(FrontendApplicationContribution).to(JawataStartContribution).inSingletonScope();
+  bind(JawataToggleLeftContribution).toSelf().inSingletonScope();
+  bind(KeybindingContribution).toService(JawataToggleLeftContribution);
+  bind(MenuContribution).toService(JawataToggleLeftContribution);
 });

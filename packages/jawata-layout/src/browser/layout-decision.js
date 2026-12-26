@@ -98,18 +98,12 @@ export function leftStartPlan({ hasSavedLayout }) {
   return { openExplorer: !hasSavedLayout };
 }
 
-/** The width of a folded left side bar: the icon row's width, the same as the default, so the editor takes the rest of the width. */
-export function foldedLeftWidth({ tabCount }) {
-  return defaultLeftWidth({ tabCount });
-}
+// Theia's own command that folds and unfolds the left panel (node_modules/@theia/core/lib/browser/common-commands.js lines 152-156),
+// and the key that runs it: Theia binds no key to it, so jawata does.
+export const TOGGLE_LEFT_COMMAND_ID = 'core.toggle.left.panel';
+export const TOGGLE_LEFT_KEYBINDING = 'ctrlcmd+b';
 
-/**
- * The CSS value of a side bar container's inline max-width. A collapsed left side bar gets its folded width, so the ceiling equals
- * its floor; an open left side bar and every right side bar get the empty string, which clears the inline value.
- */
-export function foldedMaxWidthStyle({ collapsed, side, tabCount }) {
-  if (collapsed && side === 'left') {
-    return `${foldedLeftWidth({ tabCount })}px`;
-  }
-  return '';
+/** Whether the whole left side bar, its icon row included, is hidden: true only for a collapsed left side bar. */
+export function wholeBarHidden({ side, collapsed }) {
+  return side === 'left' && collapsed === true;
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { firstOverflowingTab, stripFloorWidth, defaultLeftWidth, leftStartPlan, foldedLeftWidth, foldedMaxWidthStyle, LEFT_TAB_WIDTH_PX, SIDE_CONTROLS_WIDTH_PX, LAYOUT_CSS } from '../src/browser/layout-decision.js';
+import { firstOverflowingTab, stripFloorWidth, defaultLeftWidth, leftStartPlan, wholeBarHidden, TOGGLE_LEFT_COMMAND_ID, TOGGLE_LEFT_KEYBINDING, LEFT_TAB_WIDTH_PX, SIDE_CONTROLS_WIDTH_PX, LAYOUT_CSS } from '../src/browser/layout-decision.js';
 
 /** Tabs laid out one after another at the given width, as the strip lays them. */
 const tabsOf = (count, width) => Array.from({ length: count }, (_, i) => ({ offsetLeft: i * width, offsetWidth: width }));
@@ -44,44 +44,61 @@ test('leftStartPlan opens the Explorer for no saved layout with and without a wo
   assert.equal(leftStartPlan({ hasSavedLayout: true, hasWorkspace: true }).openExplorer, false);
 });
 
-test('foldedLeftWidth of six and seven tabs equals the default width, so the folded side bar holds exactly the icon row', () => {
-  assert.equal(foldedLeftWidth({ tabCount: 6 }), 353);
-  assert.equal(foldedLeftWidth({ tabCount: 7 }), 397);
-  assert.equal(foldedLeftWidth({ tabCount: 6 }), defaultLeftWidth({ tabCount: 6 }));
-  assert.equal(foldedLeftWidth({ tabCount: 7 }), defaultLeftWidth({ tabCount: 7 }));
-});
-
-test('the layout frontend module calls defaultLeftWidth, leftStartPlan and foldedLeftWidth', () => {
+test('the layout frontend module calls defaultLeftWidth and leftStartPlan', () => {
   const text = readFileSync(new URL('../src/browser/layout-frontend-module.js', import.meta.url), 'utf8');
-  for (const name of ['defaultLeftWidth(', 'leftStartPlan(', 'foldedLeftWidth(']) {
+  for (const name of ['defaultLeftWidth(', 'leftStartPlan(']) {
     assert.ok(text.includes(name), `the frontend module does not call ${name}`);
   }
 });
 
-test('foldedMaxWidthStyle of a collapsed left side bar of six tabs is 353px and of seven tabs is 397px', () => {
-  assert.equal(foldedMaxWidthStyle({ collapsed: true, side: 'left', tabCount: 6 }), '353px');
-  assert.equal(foldedMaxWidthStyle({ collapsed: true, side: 'left', tabCount: 7 }), '397px');
+test('wholeBarHidden is true for the left side bar when it is collapsed', () => {
+  assert.equal(wholeBarHidden({ side: 'left', collapsed: true }), true);
 });
 
-test('foldedMaxWidthStyle of an open left side bar is the empty string', () => {
-  assert.equal(foldedMaxWidthStyle({ collapsed: false, side: 'left', tabCount: 6 }), '');
+test('wholeBarHidden is false for the left side bar when it is not collapsed', () => {
+  assert.equal(wholeBarHidden({ side: 'left', collapsed: false }), false);
 });
 
-test('foldedMaxWidthStyle of a collapsed right side bar is the empty string', () => {
-  assert.equal(foldedMaxWidthStyle({ collapsed: true, side: 'right', tabCount: 6 }), '');
+test('wholeBarHidden is false for the right side bar, collapsed or not', () => {
+  assert.equal(wholeBarHidden({ side: 'right', collapsed: true }), false);
+  assert.equal(wholeBarHidden({ side: 'right', collapsed: false }), false);
 });
 
-test('the folded left ceiling equals its floor: foldedMaxWidthStyle of six tabs is foldedLeftWidth of six tabs in px', () => {
-  assert.equal(foldedMaxWidthStyle({ collapsed: true, side: 'left', tabCount: 6 }), `${foldedLeftWidth({ tabCount: 6 })}px`);
+test('TOGGLE_LEFT_COMMAND_ID is the id of Theia toggle of the left panel, and TOGGLE_LEFT_KEYBINDING is ctrlcmd+b', () => {
+  assert.equal(TOGGLE_LEFT_COMMAND_ID, 'core.toggle.left.panel');
+  assert.equal(TOGGLE_LEFT_KEYBINDING, 'ctrlcmd+b');
 });
 
-test('the layout frontend module sets style.maxWidth from foldedMaxWidthStyle inside applyStripFloor, before this.container.fit()', () => {
+test('the side panel handler refresh hides the whole left bar after super.refresh when wholeBarHidden says so', () => {
   const text = readFileSync(new URL('../src/browser/layout-frontend-module.js', import.meta.url), 'utf8');
-  assert.ok(text.includes('foldedMaxWidthStyle('), 'the frontend module does not call foldedMaxWidthStyle(');
-  assert.ok(text.includes('style.maxWidth'), 'the frontend module does not set style.maxWidth');
-  const head = text.indexOf('applyStripFloor() {');
-  const call = text.indexOf('foldedMaxWidthStyle(', head);
-  const fit = text.indexOf('this.container.fit()', head);
-  assert.ok(head >= 0, 'no applyStripFloor() { method head');
-  assert.ok(call > head && call < fit, 'the foldedMaxWidthStyle call does not lie inside applyStripFloor before this.container.fit()');
+  const head = text.indexOf('  refresh() {');
+  assert.ok(head >= 0, 'no refresh() { method head in the frontend module');
+  const superAt = text.indexOf('super.refresh();', head);
+  const hideAt = text.indexOf('setHidden(true)', superAt);
+  assert.ok(text.indexOf('wholeBarHidden(', head) > head, 'refresh does not call wholeBarHidden(');
+  assert.ok(superAt > head && hideAt > superAt, 'refresh does not call setHidden(true) after super.refresh()');
+});
+
+test('the side panel handler refresh shows the left container before super.refresh when the tab bar has a current title', () => {
+  const text = readFileSync(new URL('../src/browser/layout-frontend-module.js', import.meta.url), 'utf8');
+  const head = text.indexOf('  refresh() {');
+  const showAt = text.indexOf('setHidden(false)', head);
+  const superAt = text.indexOf('super.refresh();', head);
+  assert.ok(showAt > head && showAt < superAt, 'refresh does not call setHidden(false) before super.refresh()');
+});
+
+test('the layout frontend module registers the toggle command with its keybinding and binds the keybinding and menu contributions', () => {
+  const text = readFileSync(new URL('../src/browser/layout-frontend-module.js', import.meta.url), 'utf8');
+  assert.ok(text.includes('TOGGLE_LEFT_COMMAND_ID') && text.includes('TOGGLE_LEFT_KEYBINDING'), 'the module does not register the toggle command with its keybinding');
+  assert.ok(text.includes('bind(KeybindingContribution)'), 'the module does not bind KeybindingContribution');
+  assert.ok(text.includes('bind(MenuContribution)'), 'the module does not bind MenuContribution');
+});
+
+test('the capped folded width is gone: neither side bar module nor layout decision names foldedMaxWidthStyle or foldedLeftWidth', () => {
+  for (const file of ['../src/browser/layout-decision.js', '../src/browser/layout-frontend-module.js']) {
+    const text = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.ok(!text.includes('foldedMaxWidthStyle'), `${file} still names foldedMaxWidthStyle`);
+    assert.ok(!text.includes('foldedLeftWidth'), `${file} still names foldedLeftWidth`);
+  }
+  assert.equal(defaultLeftWidth({ tabCount: 6 }), 353);
 });

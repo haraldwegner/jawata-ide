@@ -10,6 +10,7 @@ import {
   backgroundReading,
   titleAboutReading,
   explorerReading,
+  editorWidthWithLeftHidden,
   removedNamesReading,
   formatReading,
   themeReading,
@@ -24,6 +25,8 @@ import {
   menuItemIn,
   markdownDiagLine,
   wizardDiagLine,
+  wizardPageOf,
+  wizardTitledButtonsOf,
   paintedColour,
   screensErrorReading,
   screensButtonsReading,
@@ -154,93 +157,119 @@ test('ux-5 FAILs an @theia extension name in the About text', () => {
   assert.ok(line.includes('@theia/'), line);
 });
 
-const SIX_TABS = Array.from({ length: 6 }, () => ({ width: 44, height: 48 }));
+// Six left tabs in one row, each 44 px wide and 48 px high, none hidden; the editor is the 1094 px of the window less the right bar and margins.
+const TABS_IN_ROW = [0, 1, 2, 3, 4, 5].map((i) => ({ label: `tab ${i}`, hidden: false, top: 0, width: 44, height: 48 }));
+const withTab = (index, change) => TABS_IN_ROW.map((tab, i) => (i === index ? { ...tab, ...change } : tab));
+const EXPLORER_INPUTS = {
+  explorerShown: true,
+  leftHasContent: true,
+  leftHiddenWidth: 0,
+  editorHidden: 1094,
+  innerWidth: 1400,
+  rightBarWidth: 300,
+  margins: 6,
+  tabsAfterToggle: TABS_IN_ROW,
+};
 
-// Replaced in window3: the three ux-9 tests that pinned leftWidth, foldedWidth, floor, editorGain and freedWidth (named in the evidence file).
-test('ux-9 is ok when the Explorer shows with content, the editor grew by 300 px or more and no stray EXPLORER header is shown', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: SIX_TABS });
-  assert.equal(line, 'READ ux-9: ok');
+test('editorWidthWithLeftHidden is the window width less the right bar and the margins', () => {
+  assert.equal(editorWidthWithLeftHidden({ innerWidth: 1400, rightBarWidth: 300, margins: 6 }), 1094);
 });
 
-test('ux-9 FAILs an editor that grew less than 300 px and names the 300', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 925, strayHeaderVisible: false, tabsAfterFold: SIX_TABS });
+test('ux-9 is ok for a hidden left bar, an editor of 1094 px and six tabs in one row', () => {
+  assert.equal(explorerReading(EXPLORER_INPUTS), 'READ ux-9: ok');
+});
+
+test('ux-9 FAILs a left side bar that is not hidden after the fold and names it', () => {
+  const line = explorerReading({ ...EXPLORER_INPUTS, leftHiddenWidth: 353 });
   assert.ok(line.startsWith('READ ux-9: FAIL '), line);
-  assert.ok(line.includes('less than 300'), line);
+  assert.ok(line.includes('is not hidden'), line);
 });
 
-test('ux-9 FAILs a stray EXPLORER header in the folded left side bar and names it', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: true, tabsAfterFold: SIX_TABS });
+test('ux-9 FAILs an editor of 1000 px against the expected 1094 and names both', () => {
+  const line = explorerReading({ ...EXPLORER_INPUTS, editorHidden: 1000 });
   assert.ok(line.startsWith('READ ux-9: FAIL '), line);
-  assert.ok(line.includes('stray EXPLORER header'), line);
+  assert.ok(line.includes('is 1000 px wide'), line);
+  assert.ok(line.includes('expected 1094'), line);
 });
 
-test('ux-9 FAILs an empty left panel and names it', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: false, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: SIX_TABS });
+test('ux-9 is ok for an editor 2 px wider than expected and FAILs one 3 px wider', () => {
+  assert.equal(explorerReading({ ...EXPLORER_INPUTS, editorHidden: 1096 }), 'READ ux-9: ok');
+  assert.ok(explorerReading({ ...EXPLORER_INPUTS, editorHidden: 1097 }).startsWith('READ ux-9: FAIL '));
+});
+
+test('ux-9 FAILs an empty tab list and names the tabs not shown in one row', () => {
+  const line = explorerReading({ ...EXPLORER_INPUTS, tabsAfterToggle: [] });
   assert.ok(line.startsWith('READ ux-9: FAIL '), line);
-  assert.ok(line.includes('empty'), line);
+  assert.ok(line.includes('not all shown in one row'), line);
 });
 
-test('ux-9 FAILs when no left tab is visible after the fold and names it', () => {
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: [] });
+test('ux-9 FAILs a left tab that is hidden and names the tabs not shown in one row', () => {
+  const line = explorerReading({ ...EXPLORER_INPUTS, tabsAfterToggle: withTab(2, { hidden: true }) });
+  assert.ok(line.includes('not all shown in one row'), line);
+});
+
+test('ux-9 FAILs a left tab of width 0 and names the tabs not shown in one row', () => {
+  const line = explorerReading({ ...EXPLORER_INPUTS, tabsAfterToggle: withTab(2, { width: 0 }) });
+  assert.ok(line.includes('not all shown in one row'), line);
+});
+
+test('ux-9 FAILs a left tab of height 0 and names the tabs not shown in one row', () => {
+  const line = explorerReading({ ...EXPLORER_INPUTS, tabsAfterToggle: withTab(4, { height: 0 }) });
+  assert.ok(line.includes('not all shown in one row'), line);
+});
+
+test('ux-9 FAILs tabs whose tops are 0 and 48 and names the tabs not shown in one row', () => {
+  const line = explorerReading({ ...EXPLORER_INPUTS, tabsAfterToggle: withTab(1, { top: 48 }) });
+  assert.ok(line.includes('not all shown in one row'), line);
+});
+
+test('ux-9 FAILs an empty left panel at first start and names it', () => {
+  const line = explorerReading({ ...EXPLORER_INPUTS, leftHasContent: false });
   assert.ok(line.startsWith('READ ux-9: FAIL '), line);
-  assert.ok(line.includes('the left tabs are not visible after the fold'), line);
+  assert.ok(line.includes('empty at first start'), line);
 });
 
-test('ux-9 FAILs a left tab of zero width after the fold and names it', () => {
-  const tabs = SIX_TABS.map((t, i) => (i === 2 ? { width: 0, height: 48 } : t));
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: tabs });
-  assert.ok(line.startsWith('READ ux-9: FAIL '), line);
-  assert.ok(line.includes('the left tabs are not visible after the fold'), line);
+test('ux-2 FAILs a run whose terminal did not open, even with three equal colours', () => {
+  const line = backgroundReading({ main: 'rgb(30, 31, 34)', left: 'rgb(30, 31, 34)', bottom: 'rgb(30, 31, 34)', terminalOpened: false });
+  assert.ok(line.startsWith('READ ux-2: FAIL '), line);
+  assert.ok(line.includes('the terminal did not open'), line);
 });
 
-test('ux-9 FAILs a left tab of zero height after the fold and names it', () => {
-  const tabs = SIX_TABS.map((t, i) => (i === 4 ? { width: 44, height: 0 } : t));
-  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false, tabsAfterFold: tabs });
-  assert.ok(line.startsWith('READ ux-9: FAIL '), line);
-  assert.ok(line.includes('the left tabs are not visible after the fold'), line);
-});
-
-test('scripts/ux-check.mjs opens a terminal before ux-2 reads the colours, and waits for its panel to have a height', () => {
+test('scripts/ux-check.mjs opens Terminal through the menu bar before the ux-2 point and waits for its element, with no palette command', () => {
   const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
   const ux2 = pointText(text, 'ux-2: the colours', "point(results, 'ux-2'");
-  assert.ok(ux2.includes('Terminal: Create New Terminal'), 'the ux-2 block does not run the Create New Terminal command');
-  assert.ok(ux2.includes('#theia-bottom-content-panel'), 'the ux-2 block does not read the bottom panel');
-  assert.ok(ux2.includes('waitForFunction'), 'the ux-2 block does not wait for the terminal');
-  const open = text.indexOf('Terminal: Create New Terminal');
-  const read = text.indexOf("point(results, 'ux-2'");
-  assert.ok(open >= 0 && open < read, 'the terminal is not opened before the ux-2 point');
-});
-
-test('the ux-9 point widens the left side bar by a mouse drag on its sash, and reads the left tabs after the fold', () => {
-  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
-  const ux9 = pointText(text, "'ux-9'", "'ux-removed'");
-  for (const part of ['nextElementSibling', 'mouse.down', 'mouse.up', 'tabsAfterFold', '.lm-TabBar-tab']) {
-    assert.ok(ux9.includes(part), `the ux-9 point does not contain ${part}`);
+  for (const part of ['menuItemIn(', "'Terminal'", "'New Terminal'", 'waitForSelector(', 'WAIT.docMs']) {
+    assert.ok(ux2.includes(part), `the ux-2 block does not contain ${part}`);
   }
-  const up = ux9.indexOf('mouse.up');
-  const before = ux9.indexOf('const before');
-  assert.ok(before >= 0 && up >= 0 && up < before, 'the sash drag does not end before the first measure');
-  const after = ux9.indexOf('const after');
-  assert.ok(after >= 0 && ux9.indexOf('tabsAfterFold') > after, 'the left tabs are not read after the fold');
+  assert.ok(ux2.includes('DIAG ux-2: no terminal element appeared within 15 seconds'), 'the ux-2 block does not print the no-terminal line');
+  assert.equal(ux2.includes('Terminal: Create New Terminal'), false, 'the ux-2 block still opens the terminal from the palette');
 });
 
-test('the ux-9 point reads the left tabs after the first measure after the fold, and before the second click that reopens the bar', () => {
+test('the ux-2 block wraps the menu steps in a try that prints one DIAG line when the terminal did not open', () => {
   const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
-  const ux9 = pointText(text, "'ux-9'", "'ux-removed'");
-  const after = ux9.indexOf('const after');
-  const tabs = ux9.indexOf('const tabsAfterFold');
-  const folded = ux9.indexOf('const folded');
-  assert.ok(after >= 0 && tabs >= 0 && folded >= 0, 'the ux-9 point lacks const after, const tabsAfterFold or const folded');
-  assert.ok(tabs > after, 'the left tabs are read before the bar is folded');
-  assert.ok(tabs < folded, 'the left tabs are read after the bar is reopened');
+  const ux2 = pointText(text, 'ux-2: the colours', "point(results, 'ux-2'");
+  const terminal = ux2.slice(ux2.indexOf('The terminal is opened through'));
+  const tryAt = terminal.indexOf('try {');
+  assert.ok(tryAt >= 0, 'the terminal block has no try {');
+  assert.ok(tryAt < terminal.indexOf('menuItemIn('), 'the try does not come before the first menuItemIn(');
+  assert.ok(ux2.includes('catch (error)'), 'the ux-2 block has no catch (error)');
+  assert.ok(ux2.includes('DIAG ux-2: the terminal did not open: ${error.message}'), 'the ux-2 block does not print the one-line DIAG for a failed menu step');
+  assert.ok(ux2.includes('DIAG ux-2: no terminal element appeared within 15 seconds'), 'the ux-2 block lost the no-terminal line');
 });
 
-test('the ux-9 point of scripts/ux-check.mjs reads offsetWidth and the EXPLORER header, and no longer reads foldedWidth', () => {
+test('the ux-9 point of scripts/ux-check.mjs clicks the Explorer tab once, presses Ctrl+B and drags no sash', () => {
   const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
   const ux9 = pointText(text, "'ux-9'", "'ux-removed'");
-  assert.ok(ux9.includes('offsetWidth'), 'the ux-9 point does not read offsetWidth');
-  assert.ok(ux9.includes('EXPLORER'), 'the ux-9 point does not read the EXPLORER header');
-  assert.equal(ux9.includes('foldedWidth'), false, 'the ux-9 point still reads foldedWidth');
+  assert.equal(ux9.split("page.click('#shell-tab-explorer-view-container')").length - 1, 1, 'the ux-9 point does not click the Explorer tab once');
+  assert.ok(ux9.includes("page.keyboard.press('b')"), 'the ux-9 point does not press b with Ctrl held');
+  for (const gone of ['mouse.down', 'nextElementSibling', 'strayHeaderVisible']) {
+    assert.equal(ux9.includes(gone), false, `the ux-9 point still contains ${gone}`);
+  }
+});
+
+test('explorerReading in ux-reads.mjs calls editorWidthWithLeftHidden', () => {
+  const text = readFileSync(new URL('./ux-reads.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('editorWidthWithLeftHidden('), 'explorerReading does not call editorWidthWithLeftHidden(');
 });
 
 test('paintedColour answers the first colour that is not transparent, nearest first', () => {
@@ -525,29 +554,109 @@ test('wizardDiagLine answers no frames for an empty array', () => {
   assert.equal(wizardDiagLine([]), 'DIAG ux-wizard: no frames');
 });
 
-test('scripts/ux-check.mjs ux-9 folds the left side bar by a click on its Explorer tab, twice (fold and reopen), with no key event', () => {
-  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
-  const ux9 = pointText(text, "'ux-9'", "'ux-removed'");
-  const clicks = ux9.split("page.click('#shell-tab-explorer-view-container')").length - 1;
-  assert.ok(clicks >= 2, `the ux-9 point clicks the Explorer tab ${clicks} times, expected at least 2`);
-  assert.equal(ux9.includes('dispatchKeyEvent'), false, 'the ux-9 point still sends a key event');
-  assert.equal(ux9.includes('controlKeyEvents('), false, 'the ux-9 point still builds key events');
-});
-
-test('scripts/ux-check.mjs ux-markdown opens File through the menu bar with menuItemIn and prints markdownDiagLine, not the palette', () => {
+test('scripts/ux-check.mjs ux-markdown finds its menu items with boxesOf and menuItemIn, prints markdownDiagLine, and not the palette', () => {
   const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
   const markdown = pointText(text, "'ux-markdown'", "'ux-wizard'");
-  assert.ok(markdown.includes('.lm-MenuBar-item'), 'the ux-markdown point does not click the menu bar');
+  assert.ok(markdown.includes('boxesOf('), 'the ux-markdown point does not read its boxes with boxesOf');
   assert.ok(markdown.includes('menuItemIn('), 'the ux-markdown point does not find its menu item with menuItemIn');
   assert.ok(markdown.includes('markdownDiagLine('), 'the ux-markdown point does not print markdownDiagLine');
   assert.equal(markdown.includes("typePalette('Open File')"), false, 'the ux-markdown point still opens Open File from the palette');
+  assert.ok(text.includes('.lm-MenuBar-item'), 'the driver does not click the menu bar');
 });
 
 test('scripts/ux-check.mjs ux-wizard prints wizardDiagLine of the page frames and keeps the wizard part selector', () => {
   const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
   const wizard = pointText(text, "'ux-wizard'", "'ux-sprint'");
   assert.ok(wizard.includes('wizardDiagLine('), 'the ux-wizard point does not call wizardDiagLine');
-  assert.ok(wizard.includes('page.frames()'), 'the ux-wizard point does not read page.frames()');
+  assert.ok(wizard.includes('readFrames()'), 'the ux-wizard point does not read the frames with readFrames()');
   assert.ok(wizard.includes('console.log('), 'the ux-wizard point does not print the line');
   assert.ok(wizard.includes(':jawataChat.wizard'), 'the ux-wizard point lost its wizard part selector');
+});
+
+test('wizardPageOf collapses a frame with line breaks, doubled spaces and a non-breaking space, and its reading is ok', () => {
+  const page = wizardPageOf([{ id: 'a', text: 'jawata is not  installed\u00a0or not\nrunning\n\nInstall or update jawata', buttons: ['Install or update jawata'] }]);
+  assert.ok(page.pageText.includes('jawata is not installed or not running'), page.pageText);
+  assert.equal(wizardTextReading(page), 'READ ux-wizard: ok');
+});
+
+test('wizardPageOf takes the page text of the frame that holds the line, and the buttons of every frame', () => {
+  const page = wizardPageOf([
+    { id: 'a', text: 'Install or update jawata', buttons: ['Install or update jawata'] },
+    { id: 'b', text: 'jawata is not installed or not running', buttons: ['Update the IDE'] },
+  ]);
+  assert.equal(page.pageText, 'jawata is not installed or not running');
+  assert.deepEqual(page.buttons, ['Install or update jawata', 'Update the IDE']);
+  assert.equal(wizardTextReading(page), 'READ ux-wizard: ok');
+});
+
+test('a frame list with no line and no button gives an empty page text and a FAIL naming the line', () => {
+  const page = wizardPageOf([{ id: 'a', text: 'Something else', buttons: [] }]);
+  assert.equal(page.pageText, '');
+  const line = wizardTextReading(page);
+  assert.ok(line.startsWith('READ ux-wizard: FAIL '), line);
+  assert.ok(line.includes('the page has no line'), line);
+});
+
+test('when the diagnostic line of the frames holds the no-engine line, the reading does not say the page has no line', () => {
+  const samples = [
+    [{ id: 'a', text: 'jawata is not installed or not running\n\nInstall or update jawata', buttons: ['Install or update jawata'] }],
+    [{ id: 'a', text: 'jawata   is not  installed\u00a0or not running', buttons: [] }, { id: 'b', text: 'Install or update jawata', buttons: ['Install or update jawata'] }],
+    [{ id: 'a', text: 'Welcome', buttons: [] }, { id: 'b', text: 'jawata is not installed\nor not running', buttons: ['Install or update jawata'] }],
+  ];
+  for (const frames of samples) {
+    assert.ok(wizardDiagLine(frames).includes('jawata is not installed or not running'), wizardDiagLine(frames));
+    assert.equal(wizardTextReading(wizardPageOf(frames)).includes('the page has no line'), false, wizardDiagLine(frames));
+  }
+});
+
+test('scripts/ux-check.mjs ux-wizard reads one frames array for the log line and the reading, with no frameWithButton', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const wizard = pointText(text, "'ux-wizard'", "'ux-wizard-titles'");
+  for (const part of ['wizardPageOf(', 'wizardDiagLine(', 'readFrames()', ':jawataChat.wizard']) {
+    assert.ok(wizard.includes(part), `the ux-wizard point does not contain ${part}`);
+  }
+  assert.equal(wizard.includes('frameWithButton('), false, 'the ux-wizard point still finds its frame with frameWithButton');
+});
+
+const UNTITLED_INSTALL = [{ text: 'Install or update jawata', title: '' }];
+const TITLED_BOTH = [{ text: 'Install or update jawata', title: 'Install' }, { text: 'Update the IDE', title: 'Update' }];
+
+test('wizardTitledButtonsOf answers the titled buttons of the frame that holds the wizard line, not an Install-only frame before it', () => {
+  const list = wizardTitledButtonsOf([
+    { id: 'a', text: 'Install or update jawata', titled: UNTITLED_INSTALL },
+    { id: 'b', text: 'jawata is not installed or not running', titled: TITLED_BOTH },
+  ]);
+  assert.deepEqual(list, TITLED_BOTH);
+});
+
+test('wizardTitledButtonsOf answers the frame with both titled buttons when no frame holds the line', () => {
+  const list = wizardTitledButtonsOf([
+    { id: 'a', text: 'Install or update jawata', titled: UNTITLED_INSTALL },
+    { id: 'b', text: 'Welcome', titled: TITLED_BOTH },
+  ]);
+  assert.deepEqual(list, TITLED_BOTH);
+});
+
+test('wizardTitledButtonsOf answers the Install-only frame when it is the only frame with a wizard button', () => {
+  assert.deepEqual(wizardTitledButtonsOf([{ id: 'a', text: 'Welcome', titled: UNTITLED_INSTALL }]), UNTITLED_INSTALL);
+});
+
+test('wizardTitledButtonsOf answers an empty list for no frames', () => {
+  assert.deepEqual(wizardTitledButtonsOf([]), []);
+});
+
+test('wizardTitlesReading of the titled list of the wizard frame is ok', () => {
+  const list = wizardTitledButtonsOf([
+    { id: 'a', text: 'Install or update jawata', titled: UNTITLED_INSTALL },
+    { id: 'b', text: 'jawata is not installed or not running', titled: TITLED_BOTH },
+  ]);
+  assert.equal(wizardTitlesReading({ buttons: list }), 'READ ux-wizard-titles: ok');
+});
+
+test('scripts/ux-check.mjs ux-wizard-titles reads its buttons with wizardTitledButtonsOf and prints the DIAG line, with no frameWithButton', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const titles = pointText(text, "'ux-wizard-titles'", "'ux-sprint'");
+  assert.ok(titles.includes('wizardTitledButtonsOf('), 'the ux-wizard-titles point does not call wizardTitledButtonsOf');
+  assert.ok(titles.includes('DIAG ux-wizard-titles: '), 'the ux-wizard-titles point does not print its DIAG line');
+  assert.equal(titles.includes('frameWithButton('), false, 'the ux-wizard-titles point still calls frameWithButton');
 });
