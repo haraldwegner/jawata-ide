@@ -3,9 +3,12 @@
 //   getTitleBarStyle(config), lines 201-217: Theia returns 'native' on macOS (line 205); here it is titleBarStyleFor(), always 'custom';
 //   setTitleBarStyle(webContents, style), lines 220-222: Theia sets useNativeWindowFrame to its macOS test or style === 'native'; here it is
 //   usesNativeFrame(style), which ignores the platform, and then saveState(webContents) as Theia's method does.
+//   getDefaultOptions(), electron-main-application.js lines 419-438: Theia's window options; here the relative window icon is resolved
+//   against the project path by withAbsoluteIcon(), and the rest of the options stay as Theia builds them.
 import { ContainerModule, decorate, injectable } from '@theia/core/shared/inversify';
 import { ElectronMainApplication } from '@theia/core/lib/electron-main/electron-main-application';
 import { titleBarStyleFor, usesNativeFrame } from './title-bar.js';
+import { withAbsoluteIcon } from './window-icon.js';
 
 class JawataElectronMainApplication extends ElectronMainApplication {
   getTitleBarStyle(config) {
@@ -15,6 +18,10 @@ class JawataElectronMainApplication extends ElectronMainApplication {
   setTitleBarStyle(webContents, style) {
     this.useNativeWindowFrame = usesNativeFrame(style);
     this.saveState(webContents);
+  }
+
+  getDefaultOptions() {
+    return withAbsoluteIcon(super.getDefaultOptions(), this.globals.THEIA_APP_PROJECT_PATH);
   }
 }
 decorate(injectable(), JawataElectronMainApplication);
