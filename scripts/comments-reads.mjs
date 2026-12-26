@@ -2,6 +2,7 @@
 // and gives the launch environment of the check through the agent path guard. Reads and runs no file.
 import { launchEnvironment } from './agent-path.mjs';
 import { framesOf, partSelector } from './wizard-reads.mjs';
+import { electronLaunchArguments } from './window-reads.mjs';
 
 // The marks the five-mark document must show: one comment, two additions, two removals.
 export const FIVE_MARKS = { comment: 1, addition: 2, removal: 2 };
@@ -9,8 +10,32 @@ export const FIVE_MARKS = { comment: 1, addition: 2, removal: 2 };
 const FIRST_SENTENCE = 'The first sentence gets a comment made with the command.';
 const OLD_NAME = 'an old name';
 
-export function commentsScreenshotPath() {
-  return '/tmp/28l-ide-window-home/comments.png';
+export const FOLDER_README_NAME = 'readme.txt';
+export const FOLDER_README_TEXT = 'jawata comments check folder';
+
+// The folder the check opens with the app, from JAWATA_COMMENTS_FOLDER: null when unset or empty; a relative path throws.
+export function commentsFolderFromEnv(env) {
+  const folder = env.JAWATA_COMMENTS_FOLDER;
+  if (folder === undefined || folder === '') return null;
+  if (!folder.startsWith('/')) {
+    throw new Error(`JAWATA_COMMENTS_FOLDER must be an absolute folder path, got ${folder}`);
+  }
+  return folder;
+}
+
+// The window's launch arguments with the folder added last when there is one.
+export function commentsLaunchArguments(root, debugPort, profile, folder) {
+  const args = electronLaunchArguments(root, debugPort, profile);
+  return typeof folder === 'string' ? [...args, folder] : args;
+}
+
+// The screenshot of the check: the name in the window home, with -folder added in folder mode.
+export function commentsShotPath(name, folderMode) {
+  return `/tmp/28l-ide-window-home/${name}${folderMode === true ? '-folder' : ''}.png`;
+}
+
+export function commentsScreenshotPath(folderMode = false) {
+  return folderMode ? '/tmp/28l-ide-window-home/comments-folder.png' : '/tmp/28l-ide-window-home/comments.png';
 }
 
 // Answers the fixture text with one comment after the first sentence, and the old name replaced by a removal and an addition.
@@ -59,8 +84,8 @@ export function commentsLaunchEnvironment(baseEnv, folders) {
   return launchEnvironment(baseEnv, folders);
 }
 
-export function failureScreenshotPath() {
-  return '/tmp/28l-ide-window-home/comments-fail.png';
+export function failureScreenshotPath(folderMode = false) {
+  return folderMode ? '/tmp/28l-ide-window-home/comments-fail-folder.png' : '/tmp/28l-ide-window-home/comments-fail.png';
 }
 
 // Read from Theia's source and settled at the window run: the part's DOM id ends in :jawataChat.screens (plugin-view-registry.js

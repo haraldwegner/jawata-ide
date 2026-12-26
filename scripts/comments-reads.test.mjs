@@ -337,7 +337,7 @@ test('comments-check.mjs runs openExplorer, unfoldScreensView, the screens heigh
   assert.equal(text.includes('expandLeftBar('), false, 'expandLeftBar( is still called');
   assert.equal(text.split('READ comments: FAIL').length - 1, 2, 'READ comments: FAIL is not literal exactly twice');
   assert.ok(text.split('commentsStepLine(').length - 1 >= 7, 'commentsStepLine( occurs fewer than 7 times');
-  assert.ok(text.split('reportFailure(page)').length - 1 >= 8, 'reportFailure(page) occurs fewer than 8 times');
+  assert.ok(text.split('reportFailure(page, folderMode)').length - 1 >= 8, 'reportFailure(page, folderMode) occurs fewer than 8 times');
 });
 
 test('explorerAction of a hidden Explorer icon answers click, of an active one none, and of no icon absent', async () => {
@@ -512,4 +512,89 @@ test('traceReport with an empty, null or undefined host text returns TRACE host:
 
 test('traceReport with both empty returns TRACE page: none then TRACE host: none', () => {
   assert.deepEqual(traceReport([], ''), ['TRACE page: none', 'TRACE host: none']);
+});
+
+test('commentsFolderFromEnv answers null for an env with no folder or an empty one', async () => {
+  const { commentsFolderFromEnv } = await import('./comments-reads.mjs');
+  assert.equal(commentsFolderFromEnv({}), null);
+  assert.equal(commentsFolderFromEnv({ JAWATA_COMMENTS_FOLDER: '' }), null);
+});
+
+test('commentsFolderFromEnv answers the folder when it is an absolute path', async () => {
+  const { commentsFolderFromEnv } = await import('./comments-reads.mjs');
+  assert.equal(commentsFolderFromEnv({ JAWATA_COMMENTS_FOLDER: '/tmp/x' }), '/tmp/x');
+});
+
+test('commentsFolderFromEnv throws naming JAWATA_COMMENTS_FOLDER for a relative path', async () => {
+  const { commentsFolderFromEnv } = await import('./comments-reads.mjs');
+  assert.throws(
+    () => commentsFolderFromEnv({ JAWATA_COMMENTS_FOLDER: 'relative/dir' }),
+    (e) => e.message.includes('JAWATA_COMMENTS_FOLDER') && e.message.includes('must be an absolute folder path'),
+  );
+});
+
+test('commentsLaunchArguments adds the folder as the last element after the window arguments', async () => {
+  const { commentsLaunchArguments } = await import('./comments-reads.mjs');
+  const { electronLaunchArguments } = await import('./window-reads.mjs');
+  const args = commentsLaunchArguments('/r', 9345, '/p', '/tmp/f');
+  assert.deepEqual(args, [...electronLaunchArguments('/r', 9345, '/p'), '/tmp/f']);
+  assert.equal(args[args.length - 1], '/tmp/f');
+});
+
+test('commentsLaunchArguments with a null folder answers the window arguments unchanged', async () => {
+  const { commentsLaunchArguments } = await import('./comments-reads.mjs');
+  const { electronLaunchArguments } = await import('./window-reads.mjs');
+  assert.deepEqual(commentsLaunchArguments('/r', 9345, '/p', null), electronLaunchArguments('/r', 9345, '/p'));
+});
+
+test('commentsShotPath answers the named shot in the window home, with -folder added in folder mode', async () => {
+  const { commentsShotPath } = await import('./comments-reads.mjs');
+  assert.equal(commentsShotPath('comments-open', false), '/tmp/28l-ide-window-home/comments-open.png');
+  assert.equal(commentsShotPath('comments-open-after', true), '/tmp/28l-ide-window-home/comments-open-after-folder.png');
+});
+
+test('the screenshot paths answer the -folder names in folder mode and the old names without an argument', async () => {
+  const { commentsScreenshotPath, failureScreenshotPath } = await import('./comments-reads.mjs');
+  assert.equal(commentsScreenshotPath(true), '/tmp/28l-ide-window-home/comments-folder.png');
+  assert.equal(failureScreenshotPath(true), '/tmp/28l-ide-window-home/comments-fail-folder.png');
+  assert.equal(commentsScreenshotPath(), '/tmp/28l-ide-window-home/comments.png');
+  assert.equal(failureScreenshotPath(), '/tmp/28l-ide-window-home/comments-fail.png');
+});
+
+test('FOLDER_README_NAME is readme.txt and FOLDER_README_TEXT is the check folder sentence', async () => {
+  const { FOLDER_README_NAME, FOLDER_README_TEXT } = await import('./comments-reads.mjs');
+  assert.equal(FOLDER_README_NAME, 'readme.txt');
+  assert.equal(FOLDER_README_TEXT, 'jawata comments check folder');
+});
+
+test('comments-check.mjs calls commentsFolderFromEnv, commentsLaunchArguments and commentsShotPath', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('commentsFolderFromEnv('));
+  assert.ok(text.includes('commentsLaunchArguments('));
+  assert.ok(text.includes('commentsShotPath('));
+});
+
+test('comments-check.mjs holds no literal comments-open.png and no literal comments-open-after.png', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.equal(text.includes('comments-open.png'), false);
+  assert.equal(text.includes('comments-open-after.png'), false);
+});
+
+test('comments-check.mjs creates the folder recursively and names the README file from FOLDER_README_NAME', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('mkdirSync(folder, { recursive: true })'));
+  assert.ok(text.includes('FOLDER_README_NAME'));
+});
+
+test('every reportFailure call in comments-check.mjs passes folderMode as its second argument', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  const all = text.match(/reportFailure\(/g) ?? [];
+  const withFolderMode = text.match(/reportFailure\(page, folderMode\)/g) ?? [];
+  // one of each is the declaration `async function reportFailure(page, folderMode)`, which is not a call
+  assert.ok(all.length - 1 > 0);
+  assert.equal(withFolderMode.length - 1, all.length - 1);
 });

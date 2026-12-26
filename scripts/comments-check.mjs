@@ -5,8 +5,8 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { electronLaunchArguments, appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs, isTraceText, traceReport } from './comments-reads.mjs';
+import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs, isTraceText, traceReport, commentsFolderFromEnv, commentsLaunchArguments, commentsShotPath, FOLDER_README_NAME, FOLDER_README_TEXT } from './comments-reads.mjs';
 import { frameHolding, frameUrls, framesLine, viewPartHeight, heightVerdict } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
@@ -100,10 +100,10 @@ async function readDocument(frame) {
 }
 
 // Writes the failure screenshot and prints the window's frame lines. Never throws, so a give-up path still returns its code.
-async function reportFailure(page) {
+async function reportFailure(page, folderMode) {
   try {
     try {
-      await page.screenshot({ path: failureScreenshotPath() });
+      await page.screenshot({ path: failureScreenshotPath(folderMode) });
     } catch (error) {
       console.log(`comments check: no failure screenshot: ${error.message}`);
     }
@@ -114,6 +114,14 @@ async function reportFailure(page) {
 }
 
 async function main() {
+  let folder;
+  try {
+    folder = commentsFolderFromEnv(process.env);
+  } catch (error) {
+    console.log(`comments check: ${error.message}`);
+    return 2;
+  }
+  const folderMode = folder !== null;
   if (!existsSync(ELECTRON)) {
     console.log(`comments check: no Electron binary at ${ELECTRON}; run npm install first`);
     return 2;
@@ -141,6 +149,11 @@ async function main() {
     mkdirSync(join(folders.home, 'docs'), { recursive: true });
     writeFileSync(docPath, fiveMarkDocument(fixtureText));
 
+    if (folderMode) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, FOLDER_README_NAME), FOLDER_README_TEXT);
+    }
+
     // (1) the app environment: HOME at the run's home, PATH at one stand-in folder inside it
     try {
       env = launchEnvironment(process.env, { home: folders.home, standIn: makeStandInPath(folders.home) });
@@ -149,7 +162,7 @@ async function main() {
       return 1;
     }
 
-    child = spawn(ELECTRON, [...electronLaunchArguments(ROOT, DEBUG_PORT, folders.profile), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
+    child = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, folder), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
     closeSync(logFd);
     child.on('exit', (code, signal) => { ended = { code, signal }; });
 
@@ -185,7 +198,7 @@ async function main() {
       await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
     } catch {
       console.log(commentsStepLine(1, 'could not find the window shell'));
-      await reportFailure(page);
+      await reportFailure(page, folderMode);
       await browser.disconnect();
       return 1;
     }
@@ -200,7 +213,7 @@ async function main() {
       }, WAIT.docMs, 'the Explorer icon');
     } catch {
       console.log(commentsStepLine(2, 'timed out waiting for the Explorer icon'));
-      await reportFailure(page);
+      await reportFailure(page, folderMode);
       await browser.disconnect();
       return 1;
     }
@@ -214,7 +227,7 @@ async function main() {
       }, WAIT.docMs, 'the Screens view');
     } catch {
       console.log(commentsStepLine(3, 'timed out waiting for the Screens view'));
-      await reportFailure(page);
+      await reportFailure(page, folderMode);
       await browser.disconnect();
       return 1;
     }
@@ -224,7 +237,7 @@ async function main() {
     console.log(height.line);
     if (height.failed) {
       console.log(commentsStepLine(4, ''));
-      await reportFailure(page);
+      await reportFailure(page, folderMode);
       await browser.disconnect();
       return 1;
     }
@@ -239,7 +252,7 @@ async function main() {
     } catch {
       console.log(framesLine(await frameUrls(page)));
       console.log(commentsStepLine(5, 'could not reach the Comments screen'));
-      await reportFailure(page);
+      await reportFailure(page, folderMode);
       await browser.disconnect();
       return 1;
     }
@@ -249,13 +262,13 @@ async function main() {
     const screenFrame = await frameWithButton(page, TEXT.openButton);
     if (!screenFrame || !(await clickButton(screenFrame, TEXT.openButton))) {
       console.log(commentsStepLine(6, 'could not press the Open button'));
-      await reportFailure(page);
+      await reportFailure(page, folderMode);
       await browser.disconnect();
       return 1;
     }
     await sleep(WAIT.dialogMs);
     try {
-      await page.screenshot({ path: '/tmp/28l-ide-window-home/comments-open.png' });
+      await page.screenshot({ path: commentsShotPath('comments-open', folderMode) });
     } catch (error) {
       console.log(`comments check: no dialog screenshot: ${error.message}`);
     }
@@ -277,7 +290,7 @@ async function main() {
       }, 5000, "the open dialog's path field");
     } catch {
       console.log(noDialogLine());
-      await reportFailure(page);
+      await reportFailure(page, folderMode);
       await browser.disconnect();
       return 1;
     }
@@ -286,7 +299,7 @@ async function main() {
     await page.keyboard.press(KEYS.confirm);
     await sleep(WAIT.dialogMs);
     try {
-      await page.screenshot({ path: '/tmp/28l-ide-window-home/comments-open-after.png' });
+      await page.screenshot({ path: commentsShotPath('comments-open-after', folderMode) });
     } catch (error) {
       console.log(`comments check: no after-Enter screenshot: ${error.message}`);
     }
@@ -306,7 +319,7 @@ async function main() {
     const reading = docFrame ? await readDocument(docFrame) : { docRead: false, errorText: '', comment: 0, addition: 0, removal: 0 };
 
     try {
-      await page.screenshot({ path: commentsScreenshotPath() });
+      await page.screenshot({ path: commentsScreenshotPath(folderMode) });
     } catch (error) {
       console.log(`comments check: no screenshot: ${error.message}`);
     }
@@ -321,13 +334,13 @@ async function main() {
     for (const line of result.lines) console.log(line);
     if (result.failed) {
       console.log(commentsStepLine(7, ''));
-      await reportFailure(page);
+      await reportFailure(page, folderMode);
     }
     await browser.disconnect();
     return result.failed ? 1 : 0;
   } catch (error) {
     console.log(commentsStepLine(8, error.message));
-    if (page !== null) await reportFailure(page);
+    if (page !== null) await reportFailure(page, folderMode);
     return 1;
   } finally {
     if (child) {

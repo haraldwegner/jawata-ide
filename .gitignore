@@ -12,3 +12,5 @@ webpack.node.config.js
 esbuild.mjs
 gen-esbuild.browser.mjs
 gen-esbuild.node.mjs
+.browser_modules/
+gen-esbuild.electron.mjs
