@@ -9,6 +9,7 @@ import {
 } from './window-reads.mjs';
 import {
   WIZARD_COMMAND_LABEL, wizardScreenshotPath, wizardVerdict, wizardLaunchEnvironment, wizardFrame, frameUrls, framesLine,
+  viewPartHeight, heightVerdict,
 } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { makeStandInPath } from './agent-path.mjs';
@@ -155,6 +156,7 @@ async function main() {
         return 1;
       }
       const parts = await readParts(frame);
+      const height = heightVerdict('wizard', await viewPartHeight(page, 'jawataChat.wizard'));
       try {
         await page.screenshot({ path: wizardScreenshotPath() });
       } catch (error) {
@@ -162,8 +164,9 @@ async function main() {
       }
       const verdict = wizardVerdict(parts);
       for (const line of verdict.lines) console.log(line);
+      console.log(height.line);
       await browser.disconnect();
-      return verdict.failed ? 1 : 0;
+      return verdict.failed || height.failed ? 1 : 0;
     } catch (error) {
       try {
         await page.screenshot({ path: wizardScreenshotPath() });

@@ -1,7 +1,7 @@
 // The comments reader: builds the five-mark document for the Comments screen check, judges what the screen shows,
 // and gives the launch environment of the check through the agent path guard. Reads and runs no file.
 import { launchEnvironment } from './agent-path.mjs';
-import { framesOf } from './wizard-reads.mjs';
+import { framesOf, partSelector } from './wizard-reads.mjs';
 
 // The marks the five-mark document must show: one comment, two additions, two removals.
 export const FIVE_MARKS = { comment: 1, addition: 2, removal: 2 };
@@ -63,12 +63,12 @@ export function failureScreenshotPath() {
   return '/tmp/28l-ide-window-home/comments-fail.png';
 }
 
-// Read from Theia view-container.js (lines 883, 905, 949): a part node, its title bar and the folded class.
-// Settled at the first window run: these selectors are read, not yet seen in a window.
-const PART_SELECTOR = '.part';
-const PART_TITLE_SELECTOR = '.theia-view-container-part-title';
+// Read from Theia's source and settled at the window run: the part's DOM id ends in :jawataChat.screens (plugin-view-registry.js
+// line 913); a folded part carries the class collapsed (view-container.js lines 883 and 949); its header toggles the fold
+// (view-container.js lines 1038-1044). The earlier title-text selector matched the toolbar, not the title.
+const SCREENS_PART_SELECTOR = partSelector('jawataChat.screens');
+const PART_HEADER_SELECTOR = '.theia-view-container-part-header';
 const COLLAPSED_CLASS = 'collapsed';
-const SCREENS_TITLE = 'jawata screens';
 const TEXT_LIMIT = 120;
 const LABEL_LIMIT = 8;
 
@@ -106,38 +106,66 @@ export function screensViewAction(state) {
   return state.collapsed ? 'click' : 'none';
 }
 
-// Reads the Screens view state in the top page with one evaluate; clicks its title with one more when it is folded.
+// Reads the Screens view state in the top page with one evaluate; clicks its header with one more when it is folded.
 export async function unfoldScreensView(page) {
   const state = await page.evaluate(
-    (partSel, titleSel, folded, wanted) => {
-      const part = [...document.querySelectorAll(partSel)].find((p) => {
-        const title = p.querySelector(titleSel);
-        return title !== null && title.textContent.toLowerCase().includes(wanted);
-      });
+    (partSel, folded) => {
+      const part = document.querySelector(partSel);
       return {
-        found: part !== undefined,
-        collapsed: part !== undefined && part.classList.contains(folded),
+        found: part !== null,
+        collapsed: part !== null && part.classList.contains(folded),
       };
     },
-    PART_SELECTOR,
-    PART_TITLE_SELECTOR,
+    SCREENS_PART_SELECTOR,
     COLLAPSED_CLASS,
-    SCREENS_TITLE,
   );
   const action = screensViewAction(state);
   if (action === 'click') {
     await page.evaluate(
-      (partSel, titleSel, wanted) => {
-        const part = [...document.querySelectorAll(partSel)].find((p) => {
-          const title = p.querySelector(titleSel);
-          return title !== null && title.textContent.toLowerCase().includes(wanted);
-        });
-        if (part) part.querySelector(titleSel).click();
+      (partSel, headerSel) => {
+        const header = document.querySelector(partSel)?.querySelector(headerSel);
+        if (header) header.click();
       },
-      PART_SELECTOR,
-      PART_TITLE_SELECTOR,
-      SCREENS_TITLE,
+      SCREENS_PART_SELECTOR,
+      PART_HEADER_SELECTOR,
     );
+  }
+  return action;
+}
+
+// The left side bar: its panel and the class a collapsed panel carries, read from packages/jawata-layout (layout-decision.js
+// LAYOUT_CSS; layout-frontend-module.js applyStripFloor). The explorer tab id is 'shell-tab-' plus the container id
+// (node_modules/@theia/core/lib/browser/shell/tab-bars.js line 273; explorer-view-container: node_modules/@theia/navigator/lib/browser/
+// navigator-widget-factory.js line 23). Settled at the window run.
+const LEFT_PANEL_SELECTOR = '#theia-left-content-panel';
+const LEFT_PANEL_COLLAPSED_CLASS = 'theia-mod-collapsed';
+const EXPLORER_TAB_SELECTOR = '#shell-tab-explorer-view-container';
+
+// What to do with the left side bar: click it when collapsed, nothing when open, absent when there is no panel.
+export function leftBarAction(state) {
+  if (!state.found) return 'absent';
+  return state.collapsed ? 'click' : 'none';
+}
+
+// Reads the left side bar with one evaluate; clicks the explorer tab with one more when the bar is collapsed.
+export async function expandLeftBar(page) {
+  const state = await page.evaluate(
+    (panelSel, collapsedClass) => {
+      const panel = document.querySelector(panelSel);
+      return {
+        found: panel !== null,
+        collapsed: panel !== null && panel.classList.contains(collapsedClass),
+      };
+    },
+    LEFT_PANEL_SELECTOR,
+    LEFT_PANEL_COLLAPSED_CLASS,
+  );
+  const action = leftBarAction(state);
+  if (action === 'click') {
+    await page.evaluate((tabSel) => {
+      const tab = document.querySelector(tabSel);
+      if (tab) tab.click();
+    }, EXPLORER_TAB_SELECTOR);
   }
   return action;
 }

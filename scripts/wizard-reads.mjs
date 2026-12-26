@@ -107,3 +107,29 @@ export async function frameUrls(page) {
 export function framesLine(urls) {
   return urls.length === 0 ? 'FRAMES: (none)' : `FRAMES: ${urls.join(' ')}`;
 }
+
+// The height a view of the side bars needs, in whole pixels: the same 300 px as VIEW_MIN_HEIGHT_PX of layout-decision.js.
+export const VIEW_NEEDED_HEIGHT_PX = 300;
+
+// The selector of a view's part: the part's DOM id ends in :<viewId> (plugin-view-registry.js line 913), read from Theia's source,
+// settled at the window run.
+export function partSelector(viewId) {
+  return `.part[id$=":${viewId}"]`;
+}
+
+// Judges the height of a view named name ('wizard' or 'screens'). heightPx is the part's height, or null when no element was found.
+// The height is rounded to a whole pixel first, then judged. Answers {line, failed}.
+export function heightVerdict(name, heightPx) {
+  if (heightPx === null) return { line: `READ ${name} height: FAIL view not found`, failed: true };
+  const px = Math.round(heightPx);
+  if (px >= VIEW_NEEDED_HEIGHT_PX) return { line: `READ ${name} height: ok`, failed: false };
+  return { line: `READ ${name} height: FAIL ${px} px, needs ${VIEW_NEEDED_HEIGHT_PX}`, failed: true };
+}
+
+// Answers the height in pixels of the part of a view, from ONE page.evaluate call, or null when no element has the selector.
+export async function viewPartHeight(page, viewId) {
+  return page.evaluate((selector) => {
+    const element = document.querySelector(selector);
+    return element ? element.getBoundingClientRect().height : null;
+  }, partSelector(viewId));
+}

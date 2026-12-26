@@ -269,3 +269,70 @@ test('comments-check.mjs calls unfoldScreensView, pageLines and failureScreensho
   const at = text.indexOf('unfoldScreensView(');
   assert.ok(at < text.indexOf('frameWithButton(page, TEXT.tab)'), 'unfoldScreensView( comes after the tab wait');
 });
+
+test('unfoldScreensView finds the screens part by its id in both calls, clicks the header in the second, and never uses the title text', async () => {
+  const { unfoldScreensView } = await import('./comments-reads.mjs');
+  const { partSelector } = await import('./wizard-reads.mjs');
+  const calls = [];
+  const answers = [{ found: true, collapsed: true }, undefined];
+  const page = {
+    evaluate: async (...args) => {
+      calls.push(args);
+      return answers[calls.length - 1];
+    },
+  };
+  await unfoldScreensView(page);
+  assert.equal(calls.length, 2);
+  const screens = partSelector('jawataChat.screens');
+  assert.ok(calls[0].includes(screens), 'the first call lacks the screens part selector');
+  assert.ok(calls[1].includes(screens), 'the second call lacks the screens part selector');
+  assert.ok(calls[1].includes('.theia-view-container-part-header'), 'the second call lacks the header selector');
+  assert.equal(calls.flat().includes('.theia-view-container-part-title'), false);
+});
+
+test("leftBarAction answers click for a collapsed left bar, none for an open one and absent when there is none", async () => {
+  const { leftBarAction } = await import('./comments-reads.mjs');
+  assert.equal(leftBarAction({ found: true, collapsed: true }), 'click');
+  assert.equal(leftBarAction({ found: true, collapsed: false }), 'none');
+  assert.equal(leftBarAction({ found: false, collapsed: false }), 'absent');
+});
+
+test('expandLeftBar answers click with two evaluate calls for a collapsed left bar, none with one for an open one, absent with one for none', async () => {
+  const { expandLeftBar } = await import('./comments-reads.mjs');
+  const pageWith = (answers) => {
+    const calls = [];
+    return {
+      calls,
+      evaluate: async (...args) => {
+        calls.push(args);
+        return answers[calls.length - 1];
+      },
+    };
+  };
+  const collapsed = pageWith([{ found: true, collapsed: true }, undefined]);
+  assert.equal(await expandLeftBar(collapsed), 'click');
+  assert.equal(collapsed.calls.length, 2);
+  assert.ok(collapsed.calls[0].includes('#theia-left-content-panel'), 'the first call lacks the left panel selector');
+  assert.ok(collapsed.calls[1].includes('#shell-tab-explorer-view-container'), 'the second call lacks the explorer tab selector');
+  const open = pageWith([{ found: true, collapsed: false }]);
+  assert.equal(await expandLeftBar(open), 'none');
+  assert.equal(open.calls.length, 1);
+  const absent = pageWith([{ found: false, collapsed: false }]);
+  assert.equal(await expandLeftBar(absent), 'absent');
+  assert.equal(absent.calls.length, 1);
+});
+
+test('comments-check.mjs holds expandLeftBar(, viewPartHeight( and heightVerdict(\'screens\', in the order expandLeftBar, unfoldScreensView, heightVerdict, the tab wait', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('expandLeftBar('));
+  assert.ok(text.includes('viewPartHeight('));
+  assert.ok(text.includes("heightVerdict('screens'"));
+  const expand = text.indexOf('expandLeftBar(');
+  const unfold = text.indexOf('unfoldScreensView(');
+  const height = text.indexOf("heightVerdict('screens'");
+  const tab = text.indexOf('frameWithButton(page, TEXT.tab)');
+  assert.ok(expand < unfold, 'expandLeftBar( comes after unfoldScreensView(');
+  assert.ok(unfold < height, "heightVerdict('screens' comes before unfoldScreensView(");
+  assert.ok(height < tab, 'the screens height is read after the tab wait');
+});

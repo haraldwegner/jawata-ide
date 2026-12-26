@@ -1,6 +1,13 @@
 // The decisions of the jawata side bars, as plain functions with no Theia import, so the tests run without the app.
 // layout-frontend-module.js applies them to Theia's side panel handler.
 
+// The minimum body height of a view of the side bars, in pixels, and the views it applies to. Why: Theia reads a part's minimum
+// height from the computed min-height of the part's .body element at every layout (node_modules/@theia/core/lib/browser/view-container.js
+// lines 985-992), while initialSize is a weight applied once, so a view can be squeezed to about 60 px. Read from Theia's source;
+// settled at the window run.
+export const VIEW_MIN_HEIGHT_PX = 300;
+export const MIN_HEIGHT_VIEW_IDS = ['jawataChat.wizard', 'jawataChat.screens'];
+
 // The CSS the layout module injects: the side strip is a row, the tab bars and the collapsed content panels take no maximum width,
 // and the current tab of each side has its marker on its bottom edge.
 export const LAYOUT_CSS = `
@@ -27,7 +34,10 @@ export const LAYOUT_CSS = `
 .lm-TabBar.theia-app-right.jawata-sidebar-right .lm-TabBar-tab.lm-mod-current {
   box-shadow: 0 -2px 0 var(--theia-activityBar-activeBorder) inset;
 }
-`;
+` + MIN_HEIGHT_VIEW_IDS.map((id) => `.theia-view-container .part[id$=":${id}"]:not(.collapsed) > .body {
+  min-height: ${VIEW_MIN_HEIGHT_PX}px;
+}
+`).join('');
 
 const SIDE_CLASSES = { left: 'jawata-sidebar-left', right: 'jawata-sidebar-right' };
 

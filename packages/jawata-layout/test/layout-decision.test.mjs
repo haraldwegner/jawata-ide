@@ -70,3 +70,46 @@ test('LAYOUT_CSS holds a strip menu rule whose declaration is flex-direction: ro
   const rule = LAYOUT_CSS.slice(start, LAYOUT_CSS.indexOf('}', start));
   assert.ok(rule.includes('flex-direction: row'));
 });
+
+// The rules of a stylesheet as { selector, body } pairs, in the order the sheet gives them.
+function layoutRules(css) {
+  return css
+    .split('}')
+    .map(block => block.trim())
+    .filter(block => block.includes('{'))
+    .map(block => {
+      const at = block.indexOf('{');
+      return { selector: block.slice(0, at).trim(), body: block.slice(at + 1).trim() };
+    });
+}
+
+test('VIEW_MIN_HEIGHT_PX is exactly 300', async () => {
+  const { VIEW_MIN_HEIGHT_PX } = await import('../src/browser/layout-decision.js');
+  assert.equal(VIEW_MIN_HEIGHT_PX, 300);
+});
+
+test('MIN_HEIGHT_VIEW_IDS deep-equals the wizard view and the screens view of jawataChat', async () => {
+  const { MIN_HEIGHT_VIEW_IDS } = await import('../src/browser/layout-decision.js');
+  assert.deepEqual(MIN_HEIGHT_VIEW_IDS, ['jawataChat.wizard', 'jawataChat.screens']);
+});
+
+test('LAYOUT_CSS holds for each view of MIN_HEIGHT_VIEW_IDS an open-part rule with the exact selector and a min-height of 300px', async () => {
+  const { MIN_HEIGHT_VIEW_IDS, LAYOUT_CSS: css } = await import('../src/browser/layout-decision.js');
+  for (const id of MIN_HEIGHT_VIEW_IDS) {
+    const selector = `.theia-view-container .part[id$=":${id}"]:not(.collapsed) > .body`;
+    const rule = layoutRules(css).find((r) => r.selector === selector);
+    assert.ok(rule, `no rule with the selector ${selector}`);
+    assert.ok(rule.body.includes('min-height: 300px'), `the rule for ${id} lacks min-height: 300px`);
+  }
+});
+
+test('LAYOUT_CSS holds the text min-height: 300px exactly 2 times', async () => {
+  const { LAYOUT_CSS: css } = await import('../src/browser/layout-decision.js');
+  assert.equal(css.split('min-height: 300px').length - 1, 2);
+});
+
+test('LAYOUT_CSS still holds the jawata-sidebar-strip selector and flex-direction: row', async () => {
+  const { LAYOUT_CSS: css } = await import('../src/browser/layout-decision.js');
+  assert.ok(css.includes('.jawata-sidebar-strip'));
+  assert.ok(css.includes('flex-direction: row'));
+});

@@ -2,7 +2,7 @@
 // Every test makes its folders under /tmp and removes them; none reads process.env.PATH or runs a file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WIZARD_PARTS, wizardVerdict, wizardLaunchEnvironment } from './wizard-reads.mjs';
 import { makeStandInPath } from './agent-path.mjs';
@@ -97,4 +97,54 @@ test('wizardLaunchEnvironment with the folder of makeStandInPath answers PATH eq
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('VIEW_NEEDED_HEIGHT_PX is exactly 300', async () => {
+  const { VIEW_NEEDED_HEIGHT_PX } = await import('./wizard-reads.mjs');
+  assert.equal(VIEW_NEEDED_HEIGHT_PX, 300);
+});
+
+test("partSelector('jawataChat.wizard') is exactly .part[id$=\":jawataChat.wizard\"]", async () => {
+  const { partSelector } = await import('./wizard-reads.mjs');
+  assert.equal(partSelector('jawataChat.wizard'), '.part[id$=":jawataChat.wizard"]');
+});
+
+test('heightVerdict of the wizard at 322, at exactly 300 and at 299.6 gives an ok line, the last one rounded to 300 first', async () => {
+  const { heightVerdict } = await import('./wizard-reads.mjs');
+  assert.deepEqual(heightVerdict('wizard', 322), { line: 'READ wizard height: ok', failed: false });
+  assert.deepEqual(heightVerdict('wizard', 300), { line: 'READ wizard height: ok', failed: false });
+  assert.deepEqual(heightVerdict('wizard', 299.6), { line: 'READ wizard height: ok', failed: false });
+});
+
+test('heightVerdict of the wizard at 62.4 and at 299.4 gives a FAIL line with the height rounded to a whole pixel', async () => {
+  const { heightVerdict } = await import('./wizard-reads.mjs');
+  assert.deepEqual(heightVerdict('wizard', 62.4), { line: 'READ wizard height: FAIL 62 px, needs 300', failed: true });
+  assert.deepEqual(heightVerdict('wizard', 299.4), { line: 'READ wizard height: FAIL 299 px, needs 300', failed: true });
+});
+
+test('heightVerdict of the screens at 100 gives a FAIL line naming 100 px, and of the wizard at null gives view not found', async () => {
+  const { heightVerdict } = await import('./wizard-reads.mjs');
+  assert.deepEqual(heightVerdict('screens', 100), { line: 'READ screens height: FAIL 100 px, needs 300', failed: true });
+  assert.deepEqual(heightVerdict('wizard', null), { line: 'READ wizard height: FAIL view not found', failed: true });
+});
+
+test('viewPartHeight of a stand-in page that answers 322.5 gives 322.5 with one evaluate call whose second argument is the wizard selector, and null when evaluate answers null', async () => {
+  const { viewPartHeight } = await import('./wizard-reads.mjs');
+  const calls = [];
+  const page = { evaluate: async (...args) => { calls.push(args); return 322.5; } };
+  assert.equal(await viewPartHeight(page, 'jawataChat.wizard'), 322.5);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1], '.part[id$=":jawataChat.wizard"]');
+  const nullPage = { evaluate: async () => null };
+  assert.equal(await viewPartHeight(nullPage, 'jawataChat.wizard'), null);
+});
+
+test('wizard-check.mjs holds viewPartHeight( and heightVerdict(, the first heightVerdict( after readParts(frame) and before the screenshot, and verdict.failed || height.failed', () => {
+  const text = readFileSync(new URL('./wizard-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('viewPartHeight('));
+  assert.ok(text.includes('heightVerdict('));
+  const at = text.indexOf('heightVerdict(');
+  assert.ok(at > text.indexOf('readParts(frame)'), 'heightVerdict( comes before readParts(frame)');
+  assert.ok(at < text.indexOf('page.screenshot({ path: wizardScreenshotPath() })'), 'heightVerdict( comes after the screenshot');
+  assert.ok(text.includes('verdict.failed || height.failed'));
 });

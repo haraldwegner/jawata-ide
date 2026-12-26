@@ -6,8 +6,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { electronLaunchArguments, appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView } from './comments-reads.mjs';
-import { frameHolding, frameUrls, framesLine } from './wizard-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, expandLeftBar } from './comments-reads.mjs';
+import { frameHolding, frameUrls, framesLine, viewPartHeight, heightVerdict } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
 
@@ -181,7 +181,15 @@ async function main() {
     await sleep(WAIT.startMs);
 
     // (2) the Comments screen: the tab that shows it (inferred)
+    if ((await expandLeftBar(page)) === 'click') await sleep(WAIT.settleMs);
     if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
+    const height = heightVerdict('screens', await viewPartHeight(page, 'jawataChat.screens'));
+    console.log(height.line);
+    if (height.failed) {
+      await reportFailure(page);
+      await browser.disconnect();
+      return 1;
+    }
     try {
       await waitFor(async () => {
         if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
