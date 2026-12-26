@@ -1,16 +1,18 @@
 // The screens recorder (the window row screens-record-check): starts the built app with the stand-in studio serveStudio.mjs, which turns
-// the studio's serve.json into the handoff files, opens the Screens view, clicks every tab, and waits until the extension's recorder
-// (JAWATA_SCREENS_RECORD) has written the answers file. Prints one READ line and one DIAG line. Stand-in agents only.
+// the studio's serve.json into the handoff files, opens the Screens view, clicks every tab, then runs the screens replay through the
+// scratch plugin in scripts/replay-plugin (handed to the app as an extra plugins folder). The replay's calls are written by the
+// extension's recorder (JAWATA_SCREENS_RECORD) into the answers file, which the driver waits for and reads. Prints one READ line and one DIAG line. Stand-in agents only.
 // Written and syntax-checked, NOT run: no window, no app, no build. The test manager runs it under the window lock.
 //
-// Usage: node scripts/screens-record-check.mjs [<serve.json path> [<answers file path>]]
-// Defaults: /tmp/c4-live/serve.json and /tmp/c4-live/ide/answers.json. The serve.json content is never printed.
+// Usage: node scripts/screens-record-check.mjs [<serve.json path> [<answers file path> [<studio answers path>]]]
+// Defaults: /tmp/c4-live/serve.json, /tmp/c4-live/ide/answers.json, /tmp/live-screens-answers.json. The serve.json content is never printed.
+// Environment overrides: JAWATA_REPLAY_MODULE (compiled replay module), JAWATA_REPLAY_FIXTURES (fixtures folder). The driver compiles nothing.
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
-import { recordExitCode, recordLine, recordSettings, recordedReading, serveReading } from './screens-record-reads.mjs';
+import { expectedCalls, recordExitCode, recordSettings, recordedReading, replayEnvironment, REPLAY_COMMAND_QUERY, replayLine, serveReading } from './screens-record-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -25,7 +27,11 @@ const DIST = join(ROOT, 'plugins', 'jawata-chat', 'extension', 'dist');
 const APP_LOG = '/tmp/28l-screens-record-app.log';
 const DEBUG_PORT = 9347;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, loadMs: 8000 };
+const DEFAULT_REPLAY_MODULE = '/tmp/28l-chat-merge/packages/vscode/out/test-visual/screensReplay.js';
+const DEFAULT_STUDIO_ANSWERS = '/tmp/live-screens-answers.json';
+const DEFAULT_FIXTURES = '/tmp/28l-mcp-s6b/org.jawata.mcp.tests/test-resources/screens';
+const PLUGIN_SOURCE = join(ROOT, 'scripts', 'replay-plugin');
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, loadMs: 8000, replayMs: 480000 };
 const TAB_SELECTOR = 'button.tab';
 const ACTIVE_CLASS = 'active';
 
@@ -83,6 +89,9 @@ function stopStandIn(handoffDir) {
 async function main() {
   const servePath = process.argv[2] ?? '/tmp/c4-live/serve.json';
   const answersPath = process.argv[3] ?? '/tmp/c4-live/ide/answers.json';
+  const studioAnswersPath = process.argv[4] ?? DEFAULT_STUDIO_ANSWERS;
+  const replayModule = process.env.JAWATA_REPLAY_MODULE ?? DEFAULT_REPLAY_MODULE;
+  const fixtures = process.env.JAWATA_REPLAY_FIXTURES ?? DEFAULT_FIXTURES;
   const serveStudio = process.env.JAWATA_SERVE_STUDIO ?? DEFAULT_SERVE_STUDIO;
 
   let puppeteer;
@@ -122,6 +131,22 @@ async function main() {
     return 2;
   }
 
+  // The replay's inputs, checked before any folder is made: the compiled module, the studio answers (their key count is the expected calls), the fixtures.
+  if (!existsSync(replayModule)) {
+    console.log(`READ screens-record: FAIL no compiled replay at ${replayModule}; the chat's compile-tests row must run first (the test manager runs it)`);
+    return 2;
+  }
+  const studioText = existsSync(studioAnswersPath) ? readFileSync(studioAnswersPath, 'utf8') : '';
+  const expected = expectedCalls(studioText);
+  if (expected === 0) {
+    console.log(`READ screens-record: FAIL the studio answers file at ${studioAnswersPath} is missing or holds no calls`);
+    return 2;
+  }
+  if (!existsSync(fixtures)) {
+    console.log(`READ screens-record: FAIL the fixtures folder is missing at ${fixtures}`);
+    return 2;
+  }
+
   // Per-run folders under /tmp: the run's HOME with its handoff folder, scratch folder and settings; the recorder writes answersPath.
   const folders = makeRunFolders('/tmp');
   const handoffDir = join(folders.home, 'handoff');
@@ -132,10 +157,14 @@ async function main() {
   mkdirSync(configDir, { recursive: true });
   writeFileSync(join(configDir, 'settings.json'), JSON.stringify(recordSettings(process.execPath, serveStudio, servePath, handoffDir)));
   rmSync(answersPath, { force: true });
+  rmSync(`${answersPath}.error`, { force: true });
   mkdirSync(dirname(answersPath), { recursive: true });
+  const pluginsFolder = join(folders.home, 'extra-plugins');
+  cpSync(PLUGIN_SOURCE, join(pluginsFolder, 'replay-plugin'), { recursive: true });
   const standIn = makeStandInPath(folders.home);
   assertNoRealAgent(standIn, standIn);
-  const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir, JAWATA_SCREENS_RECORD: answersPath };
+  const replayEnv = replayEnvironment({ out: answersPath, module: replayModule, studio: studioAnswersPath, fixtures, pluginsFolder });
+  const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir, JAWATA_SCREENS_RECORD: answersPath, ...replayEnv };
 
   let child = null;
   let ended = null;
@@ -185,20 +214,26 @@ async function main() {
       await sleep(WAIT.settleMs);
     }
 
-    // The recorder writes the answers file as the calls come in: wait until it holds at least one call, up to the timeout.
-    let summary = recordedReading('');
-    const until3 = Date.now() + WAIT.screensMs;
-    while (Date.now() < until3) {
-      summary = recordedReading(existsSync(answersPath) ? readFileSync(answersPath, 'utf8') : '');
-      if (summary.calls > 0) break;
+    // The replay: run the palette command through the scratch plugin, then wait until the answers file holds the expected calls or the plugin wrote its error file.
+    await page.keyboard.press('F1');
+    await sleep(WAIT.settleMs);
+    await page.keyboard.type(REPLAY_COMMAND_QUERY);
+    await page.keyboard.press('Enter');
+    const errorFile = `${answersPath}.error`;
+    const readAnswers = () => (existsSync(answersPath) ? readFileSync(answersPath, 'utf8') : '');
+    const untilReplay = Date.now() + WAIT.replayMs;
+    while (Date.now() < untilReplay) {
+      if (existsSync(errorFile) || recordedReading(readAnswers()).calls >= expected) break;
       await sleep(WAIT.pollMs);
     }
-    console.log(recordLine(summary));
+    const errorText = existsSync(errorFile) ? readFileSync(errorFile, 'utf8') : '';
+    const summary = recordedReading(readAnswers());
+    console.log(replayLine(summary, expected, errorText));
     console.log(`DIAG screens-record: answers file ${answersPath}`);
-    code = recordExitCode({ ran, calls: summary.calls });
+    code = recordExitCode({ ran, calls: summary.calls, expected });
   } catch (error) {
     console.log(`READ screens-record: FAIL ${error.message}`);
-    code = recordExitCode({ ran, calls: 0 });
+    code = recordExitCode({ ran, calls: 0, expected });
   } finally {
     if (browser !== null) await browser.disconnect();
     // The app is stopped by the child this driver started; the stand-in only by its own pid file; the run folders go last.

@@ -1,0 +1,20 @@
+{
+  "name": "jawata-replay-scratch",
+  "publisher": "jawata",
+  "version": "0.0.0",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "*"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "jawataReplay.run",
+        "title": "Jawata Replay: Run"
+      }
+    ]
+  }
+}
