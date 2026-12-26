@@ -1,0 +1,248 @@
+// Comments check (W4-B): starts the jawata-ide window, reaches the Comments screen, opens a five-mark copy of the callouts fixture
+// through the screen's own open dialog, and reads the document the screen shows. Judges what it read with the pure functions of
+// comments-reads.mjs. Run with node. Not run in this stage: written only; the first window run settles the inferred parts.
+import { spawn } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { electronLaunchArguments, appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath } from './comments-reads.mjs';
+import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
+import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
+
+// ---- Selectors, waits and key chords. Inferred from Theia's and the chat's sources; settled at the first window run. ----
+const SEL = {
+  shell: '#theia-app-shell', // inferred; settled at the first window run
+  docBody: 'div.comments-doc', // read from Comments.tsx (the brief's fact 2)
+  screenError: 'p.screen-error', // read from Comments.tsx (the brief's fact 2)
+};
+const TEXT = {
+  tab: 'Comments', // inferred: the screens view's tab that shows the screen; settled at the first window run
+  openButton: 'Open…', // read from Comments.tsx (the brief's fact 2)
+};
+const COMMENT_SIGN = '\u{1F4AC}'; // inferred: the speech-bubble sign the comment span begins with; settled at the first window run
+const KEYS = {
+  palette: 'F1', // inferred
+  confirm: 'Enter', // inferred; also confirms the file dialog's location (inferred)
+  close: 'Escape', // inferred
+};
+const WAIT = {
+  debugPortMs: 120000,
+  shellMs: 120000,
+  docMs: 15000, // the brief's window for the document to show
+  dialogMs: 1500, // inferred: time for the file dialog to take the location
+  settleMs: 500,
+  startMs: 3000,
+};
+const DEBUG_PORT = 9345;
+const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
+const APP_LOG = '/tmp/28l-ide-window-home/comments-app.log';
+const FIXTURE = '/tmp/28l-chat-merge/packages/screens/test/fixtures/callouts.md';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function importPuppeteer() {
+  try {
+    return await import('puppeteer-core');
+  } catch {
+    return null;
+  }
+}
+
+async function waitFor(check, ms, what) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await check()) return;
+    await sleep(WAIT.settleMs);
+  }
+  throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+}
+
+async function jsonVersionAnswers() {
+  try {
+    const response = await fetch(`${DEBUG_URL}/json/version`);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+// Answers the first frame of the page that holds the selector, or null. The webviews are read frame by frame.
+async function findFrame(page, selector) {
+  for (const frame of page.frames()) {
+    if (await frame.$(selector)) return frame;
+  }
+  return null;
+}
+
+// Clicks the first button of the frame whose text is the given text; answers whether one was found.
+async function clickButton(frame, text) {
+  return frame.evaluate((t) => {
+    const button = Array.from(document.querySelectorAll('button')).find((b) => b.innerText.trim() === t);
+    if (!button) return false;
+    button.click();
+    return true;
+  }, text);
+}
+
+// Reads the document the screen shows: whether it is there, the screen's error text and the three counts of its marks.
+async function readDocument(frame) {
+  return frame.evaluate((sel, errSel, sign) => {
+    const doc = document.querySelector(sel);
+    const err = document.querySelector(errSel);
+    if (!doc) return { docRead: false, errorText: err ? err.textContent.trim() : '', comment: 0, addition: 0, removal: 0 };
+    const comments = Array.from(doc.querySelectorAll('span')).filter((s) => s.textContent.startsWith(`${sign} `)).length;
+    return {
+      docRead: true,
+      errorText: err ? err.textContent.trim() : '',
+      comment: comments,
+      addition: doc.querySelectorAll('ins').length,
+      removal: doc.querySelectorAll('del').length,
+    };
+  }, SEL.docBody, SEL.screenError, COMMENT_SIGN);
+}
+
+async function main() {
+  if (!existsSync(ELECTRON)) {
+    console.log(`comments check: no Electron binary at ${ELECTRON}; run npm install first`);
+    return 2;
+  }
+  const puppeteer = await importPuppeteer();
+  if (!puppeteer) {
+    console.log('comments check: puppeteer-core cannot be imported');
+    return 2;
+  }
+
+  mkdirSync(dirname(APP_LOG), { recursive: true });
+  const logFd = openSync(APP_LOG, 'w');
+  const folders = makeRunFolders('/tmp');
+  let child = null;
+  let ended = null;
+  let env = null;
+
+  try {
+    // (0) the fixture: the five-mark copy written under the run's own HOME
+    const fixtureText = readFileSync(FIXTURE, 'utf8');
+    const docPath = join(folders.home, 'docs', 'callouts.md');
+    mkdirSync(join(folders.home, 'docs'), { recursive: true });
+    writeFileSync(docPath, fiveMarkDocument(fixtureText));
+
+    // (1) the app environment: HOME at the run's home, PATH at one stand-in folder inside it
+    try {
+      env = launchEnvironment(process.env, { home: folders.home, standIn: makeStandInPath(folders.home) });
+    } catch (error) {
+      console.log(`READ comments: FAIL could not start the app environment: ${error.message}`);
+      return 1;
+    }
+
+    child = spawn(ELECTRON, [...electronLaunchArguments(ROOT, DEBUG_PORT, folders.profile), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
+    closeSync(logFd);
+    child.on('exit', (code, signal) => { ended = { code, signal }; });
+
+    try {
+      await waitFor(async () => ended !== null || (await jsonVersionAnswers()), WAIT.debugPortMs, `${DEBUG_URL}/json/version`);
+      if (ended !== null) throw new Error(`the app ended before ${DEBUG_URL}/json/version answered`);
+    } catch (error) {
+      for (const line of appFailureBlock(ended ? ended.code : null, ended ? ended.signal : null, readFileSync(APP_LOG, 'utf8'))) console.log(line);
+      throw error;
+    }
+
+    const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL });
+    const pages = await browser.pages();
+    const index = pageChoice(pages.map((p) => p.url()));
+    if (index === -1) {
+      const all = [];
+      for (const p of pages) all.push({ url: p.url(), title: await p.title() });
+      for (const line of shellFailureBlock(all, [])) console.log(line);
+      await browser.disconnect();
+      console.log('READ comments: FAIL could not find the window');
+      return 1;
+    }
+    const page = pages[index];
+    try {
+      await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
+    } catch {
+      console.log('READ comments: FAIL could not find the window shell');
+      await browser.disconnect();
+      return 1;
+    }
+    await sleep(WAIT.startMs);
+
+    // (2) the Comments screen: the tab that shows it (inferred)
+    let tabFrame = null;
+    try {
+      await waitFor(async () => {
+        tabFrame = await findFrame(page, 'button');
+        return tabFrame !== null && (await clickButton(tabFrame, TEXT.tab));
+      }, WAIT.docMs, `the ${TEXT.tab} tab`);
+    } catch {
+      console.log('READ comments: FAIL could not reach the Comments screen');
+      await browser.disconnect();
+      return 1;
+    }
+    await sleep(WAIT.settleMs);
+
+    // (3) the open dialog: its button, then the path typed into the dialog's location (inferred)
+    const screenFrame = await findFrame(page, 'button');
+    if (!screenFrame || !(await clickButton(screenFrame, TEXT.openButton))) {
+      console.log('READ comments: FAIL could not press the Open button');
+      await browser.disconnect();
+      return 1;
+    }
+    await sleep(WAIT.dialogMs);
+    await page.keyboard.type(docPath);
+    await sleep(WAIT.settleMs);
+    await page.keyboard.press(KEYS.confirm);
+
+    // (4) the document the screen shows, read from the frame that holds it
+    let docFrame = null;
+    try {
+      await waitFor(async () => {
+        docFrame = await findFrame(page, SEL.docBody);
+        return docFrame !== null;
+      }, WAIT.docMs, SEL.docBody);
+    } catch {
+      // a document that does not show is judged below
+    }
+    const reading = docFrame ? await readDocument(docFrame) : { docRead: false, errorText: '', comment: 0, addition: 0, removal: 0 };
+
+    try {
+      await page.screenshot({ path: commentsScreenshotPath() });
+    } catch (error) {
+      console.log(`comments check: no screenshot: ${error.message}`);
+    }
+
+    const result = commentsVerdict({
+      docRead: reading.docRead,
+      errorText: reading.errorText,
+      comment: reading.comment,
+      addition: reading.addition,
+      removal: reading.removal,
+    });
+    for (const line of result.lines) console.log(line);
+    await browser.disconnect();
+    return result.failed ? 1 : 0;
+  } catch (error) {
+    console.log(`READ comments: FAIL could not finish the reading: ${error.message}`);
+    return 1;
+  } finally {
+    if (child) {
+      child.kill();
+      try {
+        await waitFor(async () => ended !== null, 10000, 'the app to end');
+      } catch {
+        child.kill('SIGKILL');
+        await sleep(WAIT.settleMs);
+      }
+    }
+    removeRunFolders(folders);
+  }
+}
+
+main().then(
+  (code) => { process.exitCode = code; },
+  (error) => { console.log(`comments check: ${error.message}`); process.exitCode = 1; },
+);
