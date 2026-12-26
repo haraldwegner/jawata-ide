@@ -25,9 +25,38 @@ const EMPTY_PHRASES = [
   'No extra memory roots yet.',
 ];
 
+// The start of the screen's own placeholder text (Memory.tsx line 446 and MemoryView.svelte line 1370 show the same sentence before any action).
+const PLACEHOLDER_START = 'No action run yet';
+
+// The texts of the built bundle that start with the placeholder. In the real bundle the sentence sits inside a single-quoted string, as
+// HTML (`Tr('<p class=\"hint\">No action run yet …</p>')`), so a text ends at the first `<`, quote or
+// backtick; its escapes (such as \u2014) are decoded with JSON.parse when present. A text that does not parse is skipped.
+export function placeholdersFromBundle(bundleText) {
+  const found = [];
+  let from = 0;
+  for (;;) {
+    const at = bundleText.indexOf(PLACEHOLDER_START, from);
+    if (at === -1) break;
+    from = at + PLACEHOLDER_START.length;
+    let end = at;
+    while (end < bundleText.length && !'"\'`<'.includes(bundleText[end])) end += 1;
+    let decoded;
+    try {
+      decoded = JSON.parse(`"${bundleText.slice(at, end)}"`);
+    } catch {
+      continue;
+    }
+    if (!found.includes(decoded)) found.push(decoded);
+  }
+  return found;
+}
+
+// The frame text with every placeholder text removed (all occurrences), so the placeholder is not read as an empty state.
+const withoutPlaceholders = (text, placeholders) => placeholders.reduce((rest, placeholder) => rest.split(placeholder).join(''), text);
+
 // screen-empty: the frame text of a screen holds none of the empty-state phrases (the screen has content).
-export function screenEmptyReading(screenName, frameText) {
-  const phrase = EMPTY_PHRASES.find((candidate) => frameText.includes(candidate));
+export function screenEmptyReading(screenName, frameText, placeholders = []) {
+  const phrase = EMPTY_PHRASES.find((candidate) => withoutPlaceholders(frameText, placeholders).includes(candidate));
   return verdict('screen-empty', phrase === undefined ? null : `the ${screenName} screen shows the empty state "${phrase}"`);
 }
 
@@ -89,7 +118,8 @@ const NO_WAY_IN = {
 const baseName = (file) => file.replace(/\.svelte$/, '');
 
 // The failure a found screen's frame text shows, or null when it shows content.
-function failureIn(name, text) {
+function failureIn(name, rawText, placeholders = []) {
+  const text = withoutPlaceholders(rawText, placeholders);
   if (name === 'runtimesettings' && text.includes('Loading settings...')) {
     return 'the runtimesettings screen shows "Loading settings..."';
   }
@@ -122,5 +152,5 @@ export function screenReading(name, seen) {
   }
   const stuck = seen.areaText === undefined ? undefined : STUCK_TEXTS.find((candidate) => seen.areaText.includes(candidate));
   if (stuck !== undefined) return verdict(`screen-${name}`, `the ${baseName(screen.file)} screen shows "${stuck}"`);
-  return verdict(`screen-${name}`, failureIn(name, seen.text));
+  return verdict(`screen-${name}`, failureIn(name, seen.text, seen.placeholders ?? []));
 }

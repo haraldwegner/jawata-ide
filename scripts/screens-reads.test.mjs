@@ -1,8 +1,13 @@
 // Tests the pure readers of the Screens window check on sample values; no window, no process is started.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading, SCREENS_VIEW_QUERY, SCREENS_VIEW_HEADER, noPageReading, screensInReadingOrder } from './screens-reads.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading, SCREENS_VIEW_QUERY, SCREENS_VIEW_HEADER, noPageReading, screensInReadingOrder, placeholdersFromBundle } from './screens-reads.mjs';
+
+const SENTENCE = 'No action run yet \u2014 what the last action did appears here.';
+const REAL_BUNDLE = join(dirname(dirname(fileURLToPath(import.meta.url))), 'plugins', 'jawata-chat', 'extension', 'dist', 'screens-webview.js');
 
 const TABS = ['Dashboard', 'Memory', 'Reporting', 'Seats', 'Workflow', 'Comments', 'Settings', 'Help'];
 const ORDER = [
@@ -170,6 +175,53 @@ test('screens-check.mjs reads in reading order, writes the prompt marker after i
   for (const forbidden of ['.btn-update', '.btn-decline', 'answerEditorUpdate']) {
     assert.equal(text.includes(forbidden), false, `the driver must not name ${forbidden}`);
   }
+});
+
+test('placeholdersFromBundle returns the full decoded sentence of one literal with an escaped dash', () => {
+  const bundle = 'x"No action run yet \\u2014 what the last action did appears here."y';
+  assert.deepEqual(placeholdersFromBundle(bundle), [SENTENCE]);
+});
+
+test('placeholdersFromBundle returns [] without the literal, and lists two equal literals once', () => {
+  assert.deepEqual(placeholdersFromBundle('nothing of the kind here'), []);
+  const twice = `"${SENTENCE}" and "${SENTENCE}"`;
+  assert.deepEqual(placeholdersFromBundle(twice), [SENTENCE]);
+});
+
+test('screenEmptyReading: the placeholder sentence with a Dashboard word is not an empty state', () => {
+  assert.equal(screenEmptyReading('Memory', `${SENTENCE} Dashboard`, [SENTENCE]), 'READ screen-empty: ok');
+});
+
+test('screenEmptyReading: a planted real empty state still fails and names No copies yet., with the placeholder given', () => {
+  assert.match(screenEmptyReading('Memory', 'Back up now No copies yet.', [SENTENCE]), /^READ screen-empty: FAIL .*No copies yet\./);
+});
+
+test('screenEmptyReading: the bare words No action run yet outside the full sentence still fail', () => {
+  assert.match(screenEmptyReading('Memory', 'No action run yet', [SENTENCE]), /^READ screen-empty: FAIL /);
+});
+
+test('screenEmptyReading: without placeholders the sentence still fails, as before', () => {
+  assert.match(screenEmptyReading('Memory', SENTENCE), /^READ screen-empty: FAIL /);
+});
+
+test('screenReading memoryview: the placeholder sentence with its placeholder reads ok, without it fails', () => {
+  assert.equal(screenReading('memoryview', { found: true, text: SENTENCE, placeholders: [SENTENCE] }), 'READ screen-memoryview: ok');
+  assert.match(screenReading('memoryview', { found: true, text: SENTENCE }), /^READ screen-memoryview: FAIL .*No action run yet/);
+});
+
+test('placeholdersFromBundle of the real built bundle holds at least one text, each starting with No action run yet', {
+  skip: existsSync(REAL_BUNDLE) ? false : `no built bundle at ${REAL_BUNDLE}`,
+}, () => {
+  const texts = placeholdersFromBundle(readFileSync(REAL_BUNDLE, 'utf8'));
+  assert.ok(texts.length >= 1, 'at least one placeholder text');
+  for (const text of texts) assert.ok(text.startsWith('No action run yet'), text);
+});
+
+test('screens-check.mjs reads the built bundle, names placeholdersFromBundle and prints the DIAG memory-placeholder line', () => {
+  const text = readFileSync(new URL('./screens-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('screens-webview.js'), 'the driver names the bundle');
+  assert.ok(text.includes('placeholdersFromBundle'), 'the driver names placeholdersFromBundle');
+  assert.ok(text.includes('DIAG memory-placeholder'), 'the driver prints the DIAG memory-placeholder line');
 });
 
 test('a long areaText is cut to 120 characters in the not-found line', () => {

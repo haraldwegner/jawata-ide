@@ -22,7 +22,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCREENS, SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY, noPageReading, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading, screensInReadingOrder } from './screens-reads.mjs';
+import { SCREENS, SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY, noPageReading, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading, screensInReadingOrder, placeholdersFromBundle } from './screens-reads.mjs';
 import { EDITOR_PROMPT_MARKER } from './screens-standin.mjs';
 import { frameHolding, frameUrls, framesLine } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
@@ -42,6 +42,8 @@ const TAB_SELECTOR = 'button.tab';
 const ACTIVE_CLASS = 'active';
 const TEXT_FIELD = 'input[type=text], input[type=search], input[type=url], input[type=email], input[type=number], input[type=password], input[type=tel], input:not([type]), textarea';
 const STAND_IN = join(ROOT, 'scripts', 'screens-standin.mjs');
+// The placeholder texts of the built chat bundle, read once in main (a screen's own placeholder, not an empty state).
+let memoryPlaceholders = [];
 
 /** The app's settings for this run: the stand-in as the studio's chat program with its handoff folder, and the Screens view on. */
 function screensSettings(handoffDir) {
@@ -186,7 +188,7 @@ async function readScreen(screen, page, frame, labels) {
   const found = screen.name === 'app'
     ? (await frame.$$(`nav.nav-tabs ${TAB_SELECTOR}`)).length === 8
     : await markerFound(frame, screen.marker);
-  return screenReading(screen.name, { found, text: await frameText(frame), areaText: await activeAreaText(frame) });
+  return screenReading(screen.name, { found, text: await frameText(frame), areaText: await activeAreaText(frame), placeholders: memoryPlaceholders });
 }
 
 /** The frame holding the Screens tab bar, searched every poll until the timeout; null when none holds it in time. */
@@ -301,6 +303,14 @@ async function main() {
       return 1;
     }
 
+    // The placeholder texts of the built bundle, read once before the readings. An unreadable bundle gives none.
+    try {
+      memoryPlaceholders = placeholdersFromBundle(readFileSync(join(ROOT, 'plugins', 'jawata-chat', 'extension', 'dist', 'screens-webview.js'), 'utf8'));
+    } catch {
+      memoryPlaceholders = [];
+    }
+    console.log(`DIAG memory-placeholder: ${memoryPlaceholders.length} ${memoryPlaceholders.length === 0 ? 'none' : memoryPlaceholders[0].slice(0, 80)}`);
+
     // The tab labels, read once before any click.
     const labels = await frame.$$eval(TAB_SELECTOR, (buttons) => buttons.map((button) => button.textContent.trim()));
     await point(results, 'screen-tabs', () => screenTabsReading({ labels }));
@@ -317,7 +327,7 @@ async function main() {
       await point(results, `screen-active-${tabName}`, () => (active === tabName
         ? `READ screen-active-${tabName}: ok`
         : `READ screen-active-${tabName}: FAIL the active tab is "${active}", not ${tabName}`));
-      await point(results, `screen-empty-${tabName}`, () => screenEmptyReading(tabName, text));
+      await point(results, `screen-empty-${tabName}`, () => screenEmptyReading(tabName, text, memoryPlaceholders));
       await point(results, `screen-error-${tabName}`, () => screenErrorReading(tabName, text));
     }
 
