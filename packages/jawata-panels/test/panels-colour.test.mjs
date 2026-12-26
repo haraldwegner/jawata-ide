@@ -67,9 +67,26 @@ test('no rule names the side panel or the terminal widget with a colour other th
 });
 
 test('a rule names the terminal canvas and sets its border to the editor colour', () => {
-    const rule = rules(PANELS_CSS).find(r => r.selector.includes('.xterm .xterm-screen canvas'));
+    const rule = rules(PANELS_CSS).find(r => r.selector.endsWith('.xterm-screen canvas'));
     assert.ok(rule, 'no rule names .xterm .xterm-screen canvas');
     const value = rule.body.match(/border:\s*1px solid\s*([^;]+);/);
     assert.ok(value, rule.body);
     assert.equal(value[1].trim(), EDITOR_COLOUR);
+});
+
+const CANVAS_SELECTOR = '#theia-bottom-content-panel .xterm .xterm-screen canvas';
+const LINK_LAYER_SELECTOR = '#theia-bottom-content-panel .xterm .xterm-screen canvas.xterm-link-layer';
+
+test('a rule removes the border of the link layer canvas', () => {
+    const rule = rules(PANELS_CSS).find(r => r.selector === LINK_LAYER_SELECTOR);
+    assert.ok(rule, 'no rule for the link layer canvas');
+    assert.ok(rule.body.includes('border: none'), rule.body);
+});
+
+test('the link layer rule comes after the terminal canvas rule', () => {
+    const list = rules(PANELS_CSS);
+    const canvasAt = list.findIndex(r => r.selector === CANVAS_SELECTOR);
+    const linkAt = list.findIndex(r => r.selector === LINK_LAYER_SELECTOR);
+    assert.ok(canvasAt >= 0, 'no terminal canvas rule');
+    assert.ok(linkAt > canvasAt, `link layer rule at ${linkAt}, canvas rule at ${canvasAt}`);
 });

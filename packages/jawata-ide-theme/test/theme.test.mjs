@@ -29,6 +29,39 @@ test('(a) registerJawataUltra calls registerParsedTheme once with the jawata-ult
   assert.equal(result, answer);
 });
 
+test('(i) registerJawataUltra with the real data passes terminal.background #1E1F22, the editor background of dark_modern', async () => {
+  const { registerJawataUltra } = await import('../src/browser/jawata-ultra-registration.js');
+  const data = await import('../src/browser/jawata-ultra-data.js');
+  const calls = [];
+  registerJawataUltra({ registerParsedTheme: (arg) => { calls.push(arg); } }, data);
+  assert.equal(calls[0].json.colors['terminal.background'], '#1E1F22');
+});
+
+test('(j) the terminal.background passed equals the editor.background of the dark_modern include passed in the same call', async () => {
+  const { registerJawataUltra } = await import('../src/browser/jawata-ultra-registration.js');
+  const data = await import('../src/browser/jawata-ultra-data.js');
+  const calls = [];
+  registerJawataUltra({ registerParsedTheme: (arg) => { calls.push(arg); } }, data);
+  const [arg] = calls;
+  assert.equal(arg.json.colors['terminal.background'], arg.includes['./dark_modern.json'].colors['editor.background']);
+});
+
+test('(k) with no colors in the main theme, terminal.background takes the editor.background of dark_modern', async () => {
+  const { registerJawataUltra } = await import('../src/browser/jawata-ultra-registration.js');
+  const data = { main: '{"name":"x"}', dark_modern: '{"colors":{"editor.background":"#123456"}}', dark_plus: '{}', dark_vs: '{}' };
+  const calls = [];
+  registerJawataUltra({ registerParsedTheme: (arg) => { calls.push(arg); } }, data);
+  assert.equal(calls[0].json.colors['terminal.background'], '#123456');
+});
+
+test('(l) a terminal.background the main theme already holds is kept', async () => {
+  const { registerJawataUltra } = await import('../src/browser/jawata-ultra-registration.js');
+  const data = { main: '{"name":"x","colors":{"terminal.background":"#abcdef"}}', dark_modern: '{"colors":{"editor.background":"#123456"}}', dark_plus: '{}', dark_vs: '{}' };
+  const calls = [];
+  registerJawataUltra({ registerParsedTheme: (arg) => { calls.push(arg); } }, data);
+  assert.equal(calls[0].json.colors['terminal.background'], '#abcdef');
+});
+
 test('(b) jawata-ultra-data holds the four theme texts, each parsing with comments allowed; dark_vs names Dark (Visual Studio); main is renamed and has no JetBrains New Dark', async () => {
   const { parse } = await import('jsonc-parser');
   const data = await import('../src/browser/jawata-ultra-data.js');

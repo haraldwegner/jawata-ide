@@ -37,4 +37,7 @@ ${SELECTORS} {
 #theia-bottom-content-panel .xterm .xterm-screen canvas {
   border: 1px solid var(--theia-editor-background);
 }
+#theia-bottom-content-panel .xterm .xterm-screen canvas.xterm-link-layer {
+  border: none;
+}
 `;

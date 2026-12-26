@@ -20,6 +20,11 @@ export function registerJawataUltra(service, data) {
     './dark_plus.json': parseTheme(data.dark_plus),
     './dark_vs.json': parseTheme(data.dark_vs),
   };
+  const editorBackground = json.colors?.['editor.background'] ?? includes['./dark_modern.json'].colors?.['editor.background'];
+  if (editorBackground !== undefined) {
+    json.colors = json.colors ?? {};
+    json.colors['terminal.background'] ??= editorBackground;
+  }
   return service.registerParsedTheme({
     id: 'jawata-ultra',
     label: 'jawata-ultra',
