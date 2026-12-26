@@ -20,6 +20,7 @@ import {
   tabColourReading,
   uxLaunchEnvironment,
   controlKeyEvents,
+  diagLine,
 } from './ux-reads.mjs';
 import { makeStandInPath } from './agent-path.mjs';
 
@@ -274,4 +275,46 @@ test('scripts/ux-check.mjs ux-heading unfolds the Screens view, finds its frame 
   assert.ok(heading.includes('unfoldScreensView('), 'the ux-heading point does not unfold the Screens view');
   assert.ok(heading.includes("frameWithButton(page, 'Comments')"), 'the ux-heading point does not find the Comments frame');
   assert.equal(heading.includes('.screen h2, .screen h1'), false, 'the ux-heading point still reads the old selector');
+});
+
+const BOX = { width: 48, height: 300, display: 'flex', visibility: 'visible', position: 'static' };
+const DIAG_TAB = (id, hidden) => ({ id, hidden, width: 48, height: 48 });
+const DIAG_SAMPLE = {
+  start: { panel: { width: 432, height: 600, style: 'width: 432px;' }, strip: BOX, bar: BOX, tabs: [DIAG_TAB('a', false), DIAG_TAB('b', false), DIAG_TAB('c', true)] },
+  afterExplorer: { panel: { width: 432, height: 600, style: 'width: 432px;' }, strip: BOX, bar: BOX, tabs: [DIAG_TAB('a', false), DIAG_TAB('b', false), DIAG_TAB('c', false)] },
+};
+
+test('diagLine answers one line that starts with DIAG ux-1: and parses back to the same sample', () => {
+  const line = diagLine(DIAG_SAMPLE);
+  assert.ok(line.startsWith('DIAG ux-1: '), line);
+  assert.equal(line.includes('\n'), false, 'the line holds a line break');
+  assert.deepEqual(JSON.parse(line.slice('DIAG ux-1: '.length)), DIAG_SAMPLE);
+});
+
+test('diagLine keeps a missing bar and strip as null in the line and still parses back', () => {
+  const sample = { start: { ...DIAG_SAMPLE.start, bar: null, strip: null }, afterExplorer: DIAG_SAMPLE.afterExplorer };
+  const line = diagLine(sample);
+  assert.ok(line.includes('"bar":null'), line);
+  assert.ok(line.includes('"strip":null'), line);
+  assert.deepEqual(JSON.parse(line.slice('DIAG ux-1: '.length)), sample);
+});
+
+test('diagLine keeps the id, hidden, width and height of a hidden Explorer tab', () => {
+  const sample = { start: { ...DIAG_SAMPLE.start, tabs: [{ id: 'shell-tab-explorer-view-container', hidden: true, width: 0, height: 0 }] }, afterExplorer: DIAG_SAMPLE.afterExplorer };
+  const parsed = JSON.parse(diagLine(sample).slice('DIAG ux-1: '.length));
+  assert.deepEqual(parsed.start.tabs[0], { id: 'shell-tab-explorer-view-container', hidden: true, width: 0, height: 0 });
+});
+
+test('scripts/ux-check.mjs holds diagLine, openExplorer(page) and the strip selector of the left side bar', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('diagLine('), 'the driver does not call diagLine');
+  assert.ok(text.includes('openExplorer(page)'), 'the driver does not call openExplorer(page)');
+  assert.ok(text.includes('#theia-left-content-panel .jawata-sidebar-strip'), 'the driver does not read the strip selector');
+});
+
+test('the ux-1 point of scripts/ux-check.mjs prints the DIAG line with diagLine and console.log', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const ux1 = pointText(text, "'ux-1'", 'ux-2:');
+  assert.ok(ux1.includes('diagLine('), 'the ux-1 point does not call diagLine');
+  assert.ok(ux1.includes('console.log('), 'the ux-1 point does not print the line');
 });

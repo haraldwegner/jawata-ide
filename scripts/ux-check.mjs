@@ -6,9 +6,9 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, controlKeyEvents } from './ux-reads.mjs';
+import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, controlKeyEvents, diagLine } from './ux-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
-import { commentsLaunchArguments, frameWithButton, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed, unfoldScreensView } from './comments-reads.mjs';
+import { commentsLaunchArguments, frameWithButton, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed, unfoldScreensView, openExplorer } from './comments-reads.mjs';
 import { WIZARD_COMMAND_LABEL } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
@@ -141,11 +141,39 @@ async function main() {
     };
 
     // ux-1: the left icon row, every tab shown and no overflow menu (inferred selectors)
-    await point(results, 'ux-1', async () => leftRowReading({
-      tabs: await page.evaluate(() => [...document.querySelectorAll('.lm-TabBar.theia-app-left .lm-TabBar-tab')]
-        .map((t) => ({ label: t.textContent.trim(), hidden: t.classList.contains('lm-mod-invisible') }))),
-      overflowShown: await page.evaluate(() => !!document.querySelector('#theia-left-content-panel .lm-TabBar-toolbar button:not(.lm-mod-hidden)')),
-    }));
+    // The state of the left side bar, read in one evaluate: the shape diagLine prints.
+    const leftSideState = (p) => p.evaluate(() => {
+      const boxOf = (el) => {
+        if (!el) return null;
+        const s = getComputedStyle(el);
+        return { width: el.offsetWidth, height: el.offsetHeight, display: s.display, visibility: s.visibility, position: s.position };
+      };
+      const panel = document.querySelector('#theia-left-content-panel');
+      return {
+        panel: panel ? { width: panel.offsetWidth, height: panel.offsetHeight, style: panel.getAttribute('style') } : null,
+        strip: boxOf(document.querySelector('#theia-left-content-panel .jawata-sidebar-strip')),
+        bar: boxOf(document.querySelector('.lm-TabBar.theia-app-left')),
+        tabs: [...document.querySelectorAll('.lm-TabBar.theia-app-left .lm-TabBar-tab')].map((t) => ({
+          id: t.id,
+          label: t.textContent.trim(),
+          hidden: t.classList.contains('lm-mod-invisible'),
+          width: t.offsetWidth,
+          height: t.offsetHeight,
+        })),
+      };
+    });
+    await point(results, 'ux-1', async () => {
+      const start = await leftSideState(page);
+      await openExplorer(page);
+      await sleep(WAIT.settleMs);
+      const afterExplorer = await leftSideState(page);
+      console.log(diagLine({ start, afterExplorer }));
+      const overflowShown = await page.evaluate(() => !!document.querySelector('#theia-left-content-panel .lm-TabBar-toolbar button:not(.lm-mod-hidden)'));
+      return leftRowReading({
+        tabs: start.tabs.map((t) => ({ label: t.label, hidden: t.hidden })),
+        overflowShown,
+      });
+    });
 
     // ux-2: the colours of the left and bottom panels against the main panel
     await point(results, 'ux-2', async () => {

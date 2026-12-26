@@ -123,6 +123,11 @@ export function uxLaunchEnvironment(baseEnv, folders) {
   return launchEnvironment(baseEnv, folders);
 }
 
+/** The one diagnostic line of the left side bar: `DIAG ux-1: ` and the JSON of the start and the state after the Explorer opens. */
+export function diagLine({ start, afterExplorer }) {
+  return `DIAG ux-1: ${JSON.stringify({ start, afterExplorer })}`;
+}
+
 /** The two events of Ctrl+<key> for the debugging protocol's Input.dispatchKeyEvent: a keyDown then a keyUp, modifiers 2 (Control). */
 export function controlKeyEvents(key, code, windowsVirtualKeyCode) {
   const base = { modifiers: 2, key, code, windowsVirtualKeyCode };
