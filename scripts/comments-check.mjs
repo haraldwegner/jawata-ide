@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { electronLaunchArguments, appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine } from './comments-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs } from './comments-reads.mjs';
 import { frameHolding, frameUrls, framesLine, viewPartHeight, heightVerdict } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
@@ -243,9 +243,44 @@ async function main() {
       return 1;
     }
     await sleep(WAIT.dialogMs);
+    try {
+      await page.screenshot({ path: '/tmp/28l-ide-window-home/comments-open.png' });
+    } catch (error) {
+      console.log(`comments check: no dialog screenshot: ${error.message}`);
+    }
+    console.log(dialogLine(await readDialogs(page)));
+    try {
+      await waitFor(async () => {
+        const modals = await readDialogs(page);
+        const action = dialogAction(modals);
+        if (action === 'toggle') {
+          await page.click('.theia-LocationInputToggle');
+          await sleep(WAIT.settleMs);
+          return false;
+        }
+        if (action === 'type') {
+          await page.focus(pathFieldIn(modals));
+          return true;
+        }
+        return false;
+      }, 5000, "the open dialog's path field");
+    } catch {
+      console.log(noDialogLine());
+      await reportFailure(page);
+      await browser.disconnect();
+      return 1;
+    }
     await page.keyboard.type(docPath);
     await sleep(WAIT.settleMs);
     await page.keyboard.press(KEYS.confirm);
+    await sleep(WAIT.dialogMs);
+    try {
+      await page.screenshot({ path: '/tmp/28l-ide-window-home/comments-open-after.png' });
+    } catch (error) {
+      console.log(`comments check: no after-Enter screenshot: ${error.message}`);
+    }
+    console.log('comments check: after Enter:');
+    console.log(dialogLine(await readDialogs(page)));
 
     // (4) the document the screen shows, read from the frame that holds it
     let docFrame = null;

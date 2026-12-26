@@ -390,3 +390,80 @@ test('commentsStepLine of step 4 with empty detail is the FAIL line naming scree
     'READ comments: FAIL step 5 Comments tab: could not reach the Comments screen',
   );
 });
+
+test('pathFieldIn answers the location text input when a modal has one, the file name field when only that, and null for none', async () => {
+  const { pathFieldIn } = await import('./comments-reads.mjs');
+  const modal = (inputs) => ({ classes: 'dialogOverlay', text: '', inputs, toggleId: null });
+  assert.equal(pathFieldIn([modal([{ classes: 'theia-select theia-LocationTextInput', placeholder: '', id: '' }])]), 'input.theia-LocationTextInput');
+  assert.equal(pathFieldIn([modal([{ classes: 'theia-input theia-FileNameTextField', placeholder: '', id: '' }])]), 'input.theia-FileNameTextField');
+  assert.equal(pathFieldIn([modal([{ classes: 'theia-input', placeholder: '', id: '' }])]), null);
+  assert.equal(pathFieldIn([]), null);
+});
+
+test('dialogAction answers type for a modal with the location text input, toggle for a modal with no field and toggleId select-input, none otherwise', async () => {
+  const { dialogAction } = await import('./comments-reads.mjs');
+  const modal = (inputs, toggleId) => ({ classes: 'dialogOverlay', text: '', inputs, toggleId });
+  assert.equal(dialogAction([modal([{ classes: 'theia-LocationTextInput', placeholder: '', id: '' }], null)]), 'type');
+  assert.equal(dialogAction([modal([], 'select-input')]), 'toggle');
+  assert.equal(dialogAction([modal([], null)]), 'none');
+  assert.equal(dialogAction([]), 'none');
+});
+
+test('dialogLine of one modal names found, its classes and text with line breaks as spaces, and its location field', async () => {
+  const { dialogLine } = await import('./comments-reads.mjs');
+  const modal = {
+    classes: 'dialogOverlay',
+    text: 'Open a Markdown file\nCancel',
+    inputs: [{ classes: 'theia-LocationTextInput', placeholder: '', id: '' }],
+    toggleId: null,
+  };
+  assert.equal(dialogLine([modal]), 'DIALOG: found | dialogOverlay Open a Markdown file Cancel | theia-LocationTextInput');
+});
+
+test('dialogLine cuts a modal text to its first 120 characters, and names an input by its placeholder, else by its id', async () => {
+  const { dialogLine } = await import('./comments-reads.mjs');
+  const modal = {
+    classes: 'c',
+    text: 'x'.repeat(200),
+    inputs: [
+      { classes: 'k', placeholder: 'Type a path', id: 'p' },
+      { classes: 'k2', placeholder: '', id: 'by-id' },
+    ],
+    toggleId: null,
+  };
+  assert.equal(dialogLine([modal]), `DIALOG: found | c ${'x'.repeat(120)} | Type a path, by-id`);
+});
+
+test('dialogLine of no modal is DIALOG: none with two spaces and a trailing space, and noDialogLine is the step 7a FAIL line', async () => {
+  const { dialogLine, noDialogLine } = await import('./comments-reads.mjs');
+  assert.equal(dialogLine([]), 'DIALOG: none |  | ');
+  assert.equal(noDialogLine(), 'READ comments: FAIL step 7a no dialog after Open');
+});
+
+test('readDialogs answers the canned modals of one evaluate call', async () => {
+  const { readDialogs } = await import('./comments-reads.mjs');
+  const canned = [{ classes: 'dialogOverlay', text: 'x', inputs: [], toggleId: null }];
+  let calls = 0;
+  const page = {
+    evaluate: async () => {
+      calls += 1;
+      return canned;
+    },
+  };
+  assert.deepEqual(await readDialogs(page), canned);
+  assert.equal(calls, 1);
+});
+
+test('comments-check.mjs reads the dialog and writes the give-up line before the first page.keyboard.type(, and its screenshot comes before the typing', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('dialogLine('));
+  assert.ok(text.includes('dialogAction('));
+  assert.ok(text.includes('noDialogLine('));
+  const type = text.indexOf('page.keyboard.type(');
+  assert.ok(type >= 0, 'page.keyboard.type( is absent');
+  assert.ok(text.indexOf('dialogLine(') < type, 'dialogLine( does not come before the typing');
+  assert.ok(text.indexOf('dialogAction(') < type, 'dialogAction( does not come before the typing');
+  assert.ok(text.indexOf('comments-open.png') < type, 'the open-dialog screenshot does not come before the typing');
+  assert.ok(text.indexOf('noDialogLine(') < type, 'noDialogLine( is not written before the typing');
+});

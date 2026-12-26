@@ -218,3 +218,59 @@ export function commentsStepLine(step, detail) {
   const line = `READ comments: FAIL step ${step} ${commentsStepName(step)}`;
   return typeof detail === 'string' && detail !== '' ? `${line}: ${detail}` : line;
 }
+
+// Theia's open dialog (its answer to the screen's Open button): the overlay selector, the text length of its line, the
+// location toggle's id. Read from Theia's source (see ## Reading in S12b-open-round-evidence.md); settled at the window run.
+const DIALOG_SELECTOR = '#theia-dialog-shell, .dialogOverlay, [role="dialog"], dialog[open]';
+const DIALOG_TEXT_LIMIT = 120;
+const LOCATION_TOGGLE_ID = 'select-input';
+
+// The CSS selector of the path field of the open dialog, or null when no modal has one.
+export function pathFieldIn(modals) {
+  const hasInput = (classname) => modals.some((m) => m.inputs.some((i) => i.classes.includes(classname)));
+  if (hasInput('theia-LocationTextInput')) return 'input.theia-LocationTextInput';
+  if (hasInput('theia-FileNameTextField')) return 'input.theia-FileNameTextField';
+  return null;
+}
+
+// What to do with the open dialog: type when its path field is there, toggle when its location toggle is the one to press, else none.
+export function dialogAction(modals) {
+  if (pathFieldIn(modals) !== null) return 'type';
+  if (modals.some((m) => m.toggleId === LOCATION_TOGGLE_ID)) return 'toggle';
+  return 'none';
+}
+
+// One line of the open dialogs: found or none, the modals' classes and text, and the names of their fields.
+export function dialogLine(modals) {
+  if (modals.length === 0) return 'DIALOG: none |  | ';
+  const detail = modals
+    .map((m) => `${m.classes} ${m.text.replace(/\r\n|\r|\n/g, ' ').slice(0, DIALOG_TEXT_LIMIT)}`)
+    .join(' ; ');
+  const fields = modals.flatMap((m) => m.inputs.map((i) => i.placeholder || i.id || i.classes)).join(', ');
+  return `DIALOG: found | ${detail} | ${fields}`;
+}
+
+// The FAIL line of step 7a: no dialog after the Open button.
+export function noDialogLine() {
+  return 'READ comments: FAIL step 7a no dialog after Open';
+}
+
+// Reads the visible open dialogs in the top page with one evaluate call.
+export async function readDialogs(page) {
+  return page.evaluate((overlaySel) => {
+    const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    return [...document.querySelectorAll(overlaySel)].filter(visible).map((overlay) => {
+      const toggle = overlay.querySelector('.theia-LocationInputToggle');
+      return {
+        classes: typeof overlay.className === 'string' ? overlay.className : '',
+        text: overlay.innerText || '',
+        inputs: [...overlay.querySelectorAll('input')].filter(visible).map((input) => ({
+          classes: input.className,
+          placeholder: input.placeholder || '',
+          id: input.id || '',
+        })),
+        toggleId: toggle ? toggle.id : null,
+      };
+    });
+  }, DIALOG_SELECTOR);
+}
