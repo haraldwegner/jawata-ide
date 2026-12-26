@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { electronLaunchArguments, appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, expandLeftBar } from './comments-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine } from './comments-reads.mjs';
 import { frameHolding, frameUrls, framesLine, viewPartHeight, heightVerdict } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
@@ -173,23 +173,52 @@ async function main() {
     try {
       await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
     } catch {
-      console.log('READ comments: FAIL could not find the window shell');
+      console.log(commentsStepLine(1, 'could not find the window shell'));
       await reportFailure(page);
       await browser.disconnect();
       return 1;
     }
     await sleep(WAIT.startMs);
 
-    // (2) the Comments screen: the tab that shows it (inferred)
-    if ((await expandLeftBar(page)) === 'click') await sleep(WAIT.settleMs);
-    if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
-    const height = heightVerdict('screens', await viewPartHeight(page, 'jawataChat.screens'));
-    console.log(height.line);
-    if (height.failed) {
+    // (2) the Explorer icon: a real click when it is hidden (inferred; settled at the window run)
+    try {
+      await waitFor(async () => {
+        const action = await openExplorer(page);
+        if (action === 'click') await sleep(WAIT.settleMs);
+        return action !== 'absent';
+      }, WAIT.docMs, 'the Explorer icon');
+    } catch {
+      console.log(commentsStepLine(2, 'timed out waiting for the Explorer icon'));
       await reportFailure(page);
       await browser.disconnect();
       return 1;
     }
+
+    // (3) the Screens view: unfolded when it is folded (inferred; settled at the window run)
+    try {
+      await waitFor(async () => {
+        const action = await unfoldScreensView(page);
+        if (action === 'click') await sleep(WAIT.settleMs);
+        return action !== 'absent';
+      }, WAIT.docMs, 'the Screens view');
+    } catch {
+      console.log(commentsStepLine(3, 'timed out waiting for the Screens view'));
+      await reportFailure(page);
+      await browser.disconnect();
+      return 1;
+    }
+
+    // (4) the height of the Screens view
+    const height = heightVerdict('screens', await viewPartHeight(page, 'jawataChat.screens'));
+    console.log(height.line);
+    if (height.failed) {
+      console.log(commentsStepLine(4, ''));
+      await reportFailure(page);
+      await browser.disconnect();
+      return 1;
+    }
+
+    // (5) the Comments tab: the tab that shows the screen (inferred)
     try {
       await waitFor(async () => {
         if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
@@ -198,7 +227,7 @@ async function main() {
       }, WAIT.docMs, `the ${TEXT.tab} tab`);
     } catch {
       console.log(framesLine(await frameUrls(page)));
-      console.log('READ comments: FAIL could not reach the Comments screen');
+      console.log(commentsStepLine(5, 'could not reach the Comments screen'));
       await reportFailure(page);
       await browser.disconnect();
       return 1;
@@ -208,7 +237,7 @@ async function main() {
     // (3) the open dialog: its button, then the path typed into the dialog's location (inferred)
     const screenFrame = await frameWithButton(page, TEXT.openButton);
     if (!screenFrame || !(await clickButton(screenFrame, TEXT.openButton))) {
-      console.log('READ comments: FAIL could not press the Open button');
+      console.log(commentsStepLine(6, 'could not press the Open button'));
       await reportFailure(page);
       await browser.disconnect();
       return 1;
@@ -244,11 +273,14 @@ async function main() {
       removal: reading.removal,
     });
     for (const line of result.lines) console.log(line);
-    if (result.failed) await reportFailure(page);
+    if (result.failed) {
+      console.log(commentsStepLine(7, ''));
+      await reportFailure(page);
+    }
     await browser.disconnect();
     return result.failed ? 1 : 0;
   } catch (error) {
-    console.log(`READ comments: FAIL could not finish the reading: ${error.message}`);
+    console.log(commentsStepLine(8, error.message));
     if (page !== null) await reportFailure(page);
     return 1;
   } finally {

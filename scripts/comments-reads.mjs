@@ -169,3 +169,52 @@ export async function expandLeftBar(page) {
   }
   return action;
 }
+
+// The Explorer icon: absent when there is no icon, none when it is the active tab, click when it is hidden.
+export function explorerAction(state) {
+  if (!state.found) return 'absent';
+  return state.current ? 'none' : 'click';
+}
+
+// Reads the Explorer icon with one evaluate; when it is hidden, selects it with one real mouse click (puppeteer's page.click):
+// Lumino selects a tab on pointerdown, so a click event alone does not select it (node_modules/@lumino/widgets/src/tabbar.ts 619-632).
+export async function openExplorer(page) {
+  const state = await page.evaluate(
+    (sel) => {
+      const tab = document.querySelector(sel);
+      return {
+        found: tab !== null,
+        current: tab !== null && tab.classList.contains('lm-mod-current'),
+      };
+    },
+    EXPLORER_TAB_SELECTOR,
+  );
+  const action = explorerAction(state);
+  if (action === 'click') await page.click(EXPLORER_TAB_SELECTOR);
+  return action;
+}
+
+const COMMENTS_STEP_NAMES = [
+  'app shell',
+  'Explorer icon',
+  'Screens view',
+  'screens height',
+  'Comments tab',
+  'Open button',
+  'document read',
+  'finish the reading',
+];
+
+// The name of a step of the comments check, 1 to 8; any other value throws a RangeError naming it.
+export function commentsStepName(step) {
+  if (!Number.isInteger(step) || step < 1 || step > COMMENTS_STEP_NAMES.length) {
+    throw new RangeError(`no comments step ${step}`);
+  }
+  return COMMENTS_STEP_NAMES[step - 1];
+}
+
+// The FAIL line of a step: its number and name, then the detail after a colon when the detail is a non-empty text.
+export function commentsStepLine(step, detail) {
+  const line = `READ comments: FAIL step ${step} ${commentsStepName(step)}`;
+  return typeof detail === 'string' && detail !== '' ? `${line}: ${detail}` : line;
+}

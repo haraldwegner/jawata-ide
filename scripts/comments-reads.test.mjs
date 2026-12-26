@@ -322,17 +322,71 @@ test('expandLeftBar answers click with two evaluate calls for a collapsed left b
   assert.equal(absent.calls.length, 1);
 });
 
-test('comments-check.mjs holds expandLeftBar(, viewPartHeight( and heightVerdict(\'screens\', in the order expandLeftBar, unfoldScreensView, heightVerdict, the tab wait', async () => {
+test('comments-check.mjs runs openExplorer, unfoldScreensView, the screens height, then the tab wait, with no expandLeftBar, and prints its step lines', async () => {
   const { readFileSync } = await import('node:fs');
   const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
-  assert.ok(text.includes('expandLeftBar('));
-  assert.ok(text.includes('viewPartHeight('));
-  assert.ok(text.includes("heightVerdict('screens'"));
-  const expand = text.indexOf('expandLeftBar(');
+  const open = text.indexOf('openExplorer(');
   const unfold = text.indexOf('unfoldScreensView(');
   const height = text.indexOf("heightVerdict('screens'");
   const tab = text.indexOf('frameWithButton(page, TEXT.tab)');
-  assert.ok(expand < unfold, 'expandLeftBar( comes after unfoldScreensView(');
-  assert.ok(unfold < height, "heightVerdict('screens' comes before unfoldScreensView(");
-  assert.ok(height < tab, 'the screens height is read after the tab wait');
+  assert.ok(open >= 0 && open < unfold, 'openExplorer( does not come before unfoldScreensView(');
+  assert.ok(unfold < height, "heightVerdict('screens' does not come after unfoldScreensView(");
+  assert.ok(height < tab, 'the screens height is not read before the tab wait');
+  assert.equal(text.includes('expandLeftBar('), false, 'expandLeftBar( is still called');
+  assert.equal(text.split('READ comments: FAIL').length - 1, 2, 'READ comments: FAIL is not literal exactly twice');
+  assert.ok(text.split('commentsStepLine(').length - 1 >= 7, 'commentsStepLine( occurs fewer than 7 times');
+  assert.ok(text.split('reportFailure(page)').length - 1 >= 8, 'reportFailure(page) occurs fewer than 8 times');
+});
+
+test('explorerAction of a hidden Explorer icon answers click, of an active one none, and of no icon absent', async () => {
+  const { explorerAction } = await import('./comments-reads.mjs');
+  assert.equal(explorerAction({ found: true, current: false }), 'click');
+  assert.equal(explorerAction({ found: true, current: true }), 'none');
+  assert.equal(explorerAction({ found: false, current: false }), 'absent');
+});
+
+test('openExplorer clicks the explorer tab once with a real click when it is hidden, and never clicks when it is active or absent', async () => {
+  const { openExplorer } = await import('./comments-reads.mjs');
+  const fake = (state) => {
+    const page = {
+      evaluateCalls: 0,
+      clicks: [],
+      evaluate: async () => {
+        page.evaluateCalls += 1;
+        return state;
+      },
+      click: async (selector) => {
+        page.clicks.push(selector);
+      },
+    };
+    return page;
+  };
+  const hidden = fake({ found: true, current: false });
+  assert.equal(await openExplorer(hidden), 'click');
+  assert.equal(hidden.evaluateCalls, 1);
+  assert.deepEqual(hidden.clicks, ['#shell-tab-explorer-view-container']);
+  const active = fake({ found: true, current: true });
+  assert.equal(await openExplorer(active), 'none');
+  assert.deepEqual(active.clicks, []);
+  const absent = fake({ found: false, current: false });
+  assert.equal(await openExplorer(absent), 'absent');
+  assert.deepEqual(absent.clicks, []);
+});
+
+test('commentsStepName answers the eight step names for steps 1 to 8 and throws a RangeError naming the value for 0 and 9', async () => {
+  const { commentsStepName } = await import('./comments-reads.mjs');
+  const names = [1, 2, 3, 4, 5, 6, 7, 8].map((step) => commentsStepName(step));
+  assert.deepEqual(names, ['app shell', 'Explorer icon', 'Screens view', 'screens height', 'Comments tab', 'Open button', 'document read', 'finish the reading']);
+  for (const bad of [0, 9]) {
+    assert.throws(() => commentsStepName(bad), (err) => err instanceof RangeError && err.message.includes(String(bad)));
+  }
+});
+
+test('commentsStepLine of step 4 with empty detail is the FAIL line naming screens height, and of step 5 with a detail adds it after a colon', async () => {
+  const { commentsStepLine } = await import('./comments-reads.mjs');
+  assert.equal(commentsStepLine(4, ''), 'READ comments: FAIL step 4 screens height');
+  assert.equal(
+    commentsStepLine(5, 'could not reach the Comments screen'),
+    'READ comments: FAIL step 5 Comments tab: could not reach the Comments screen',
+  );
 });
