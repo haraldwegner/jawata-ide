@@ -77,7 +77,9 @@ async function readExtensions(page) {
   await page.keyboard.up(KEYS.openExtensions[1]);
   await page.keyboard.up(KEYS.openExtensions[0]);
   await page.waitForSelector(SEL.extSearch, { timeout: WAIT.uiMs });
+  await page.click(SEL.extSearch, { clickCount: 3 });
   await page.type(SEL.extSearch, BUILTIN_QUERY);
+  await page.waitForSelector(SEL.extRow, { timeout: WAIT.uiMs });
   await sleep(WAIT.uiMs / 10);
   const texts = await page.$$eval(SEL.extRow, (els) => els.map((e) => (e.querySelector('.name') ? e.querySelector('.name').innerText : e.innerText)));
   return texts.flatMap((t) => t.split('\n')).map((l) => l.trim()).filter((l) => l.length > 0);

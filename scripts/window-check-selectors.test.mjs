@@ -21,3 +21,11 @@ test('window-check.mjs reads each extension row by its name element alone', () =
 test('window-check.mjs reads the About dialog including its title in .dialogBlock', () => {
   assert.ok(source.includes('.dialogBlock'), 'window-check.mjs does not name .dialogBlock, so the About reading misses the dialog title');
 });
+
+test('window-check.mjs clears the extensions search input with a triple click before it types', () => {
+  assert.ok(source.includes('clickCount: 3'), 'window-check.mjs does not clear the search input with clickCount: 3 before it types');
+});
+
+test('window-check.mjs waits for the extension rows to load before it reads them', () => {
+  assert.ok(source.includes('page.waitForSelector(SEL.extRow'), 'window-check.mjs does not wait for SEL.extRow before it reads the rows');
+});
