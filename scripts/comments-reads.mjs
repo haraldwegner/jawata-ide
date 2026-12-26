@@ -274,3 +274,16 @@ export async function readDialogs(page) {
     });
   }, DIALOG_SELECTOR);
 }
+
+// True when the text is a string that starts with DIALOGTRACE and a space; false for every other text and for a non-string.
+export function isTraceText(text) {
+  return typeof text === 'string' && text.startsWith('DIALOGTRACE ');
+}
+
+// The report lines of the trace: one page line per page text (or TRACE page: none), then one host line per non-empty host line (or TRACE host: none).
+export function traceReport(pageTexts, hostFileText) {
+  const pageLines = pageTexts.length === 0 ? ['TRACE page: none'] : pageTexts.map((t) => `TRACE page: ${t}`);
+  const hostLines = typeof hostFileText === 'string' ? hostFileText.split('\n').filter((l) => l !== '') : [];
+  if (hostLines.length === 0) return [...pageLines, 'TRACE host: none'];
+  return [...pageLines, ...hostLines.map((l) => `TRACE host: ${l}`)];
+}

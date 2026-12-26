@@ -9,6 +9,8 @@ import {
   fiveMarkDocument,
   commentsVerdict,
   commentsLaunchEnvironment,
+  isTraceText,
+  traceReport,
 } from './comments-reads.mjs';
 import { makeStandInPath } from './agent-path.mjs';
 
@@ -466,4 +468,48 @@ test('comments-check.mjs reads the dialog and writes the give-up line before the
   assert.ok(text.indexOf('dialogAction(') < type, 'dialogAction( does not come before the typing');
   assert.ok(text.indexOf('comments-open.png') < type, 'the open-dialog screenshot does not come before the typing');
   assert.ok(text.indexOf('noDialogLine(') < type, 'noDialogLine( is not written before the typing');
+});
+
+test('isTraceText returns true for a text that starts with DIALOGTRACE and a space', () => {
+  assert.equal(isTraceText('DIALOGTRACE page-call openDialog'), true);
+});
+
+test('isTraceText returns false for a text that does not start with DIALOGTRACE and a space', () => {
+  for (const text of [' DIALOGTRACE x', 'dialogtrace x', 'xDIALOGTRACE x', 'DIALOGTRACE', '']) {
+    assert.equal(isTraceText(text), false, JSON.stringify(text));
+  }
+});
+
+test('isTraceText returns false for a non-string', () => {
+  for (const value of [undefined, null, 42, { text: 'DIALOGTRACE x' }]) {
+    assert.equal(isTraceText(value), false);
+  }
+});
+
+test('traceReport with two page texts and a two-line host text returns the page lines then the host lines in order', () => {
+  assert.deepEqual(
+    traceReport(['DIALOGTRACE p1', 'DIALOGTRACE p2'], 'DIALOGTRACE h1\nDIALOGTRACE h2'),
+    ['TRACE page: DIALOGTRACE p1', 'TRACE page: DIALOGTRACE p2', 'TRACE host: DIALOGTRACE h1', 'TRACE host: DIALOGTRACE h2'],
+  );
+});
+
+test('traceReport with an empty pageTexts array returns TRACE page: none followed by the host lines', () => {
+  assert.deepEqual(traceReport([], 'DIALOGTRACE h1'), ['TRACE page: none', 'TRACE host: DIALOGTRACE h1']);
+});
+
+test('traceReport keeps host lines in file order and skips each empty line', () => {
+  assert.deepEqual(
+    traceReport([], 'DIALOGTRACE a\n\nDIALOGTRACE b\n'),
+    ['TRACE page: none', 'TRACE host: DIALOGTRACE a', 'TRACE host: DIALOGTRACE b'],
+  );
+});
+
+test('traceReport with an empty, null or undefined host text returns TRACE host: none after the page lines', () => {
+  for (const host of ['', null, undefined]) {
+    assert.deepEqual(traceReport(['DIALOGTRACE p1'], host), ['TRACE page: DIALOGTRACE p1', 'TRACE host: none']);
+  }
+});
+
+test('traceReport with both empty returns TRACE page: none then TRACE host: none', () => {
+  assert.deepEqual(traceReport([], ''), ['TRACE page: none', 'TRACE host: none']);
 });

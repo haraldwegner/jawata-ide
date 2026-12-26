@@ -2,11 +2,11 @@
 // through the screen's own open dialog, and reads the document the screen shows. Judges what it read with the pure functions of
 // comments-reads.mjs. Run with node. Not run in this stage: written only; the first window run settles the inferred parts.
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { electronLaunchArguments, appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs } from './comments-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs, isTraceText, traceReport } from './comments-reads.mjs';
 import { frameHolding, frameUrls, framesLine, viewPartHeight, heightVerdict } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
@@ -39,6 +39,7 @@ const DEBUG_PORT = 9345;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const APP_LOG = '/tmp/28l-ide-window-home/comments-app.log';
 const FIXTURE = '/tmp/28l-chat-merge/packages/screens/test/fixtures/callouts.md';
+const DIALOG_TRACE_FILE = '/tmp/28l-dialog-trace.log';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
@@ -126,10 +127,12 @@ async function main() {
   mkdirSync(dirname(APP_LOG), { recursive: true });
   const logFd = openSync(APP_LOG, 'w');
   const folders = makeRunFolders('/tmp');
+  rmSync(DIALOG_TRACE_FILE, { force: true });
   let child = null;
   let ended = null;
   let env = null;
   let page = null;
+  let traceTexts = [];
 
   try {
     // (0) the fixture: the five-mark copy written under the run's own HOME
@@ -170,6 +173,14 @@ async function main() {
       return 1;
     }
     page = pages[index];
+    page.on('console', (message) => {
+      try {
+        const text = message.text();
+        if (isTraceText(text)) traceTexts.push(text);
+      } catch {
+        // the console handler never throws
+      }
+    });
     try {
       await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
     } catch {
@@ -319,6 +330,15 @@ async function main() {
     if (page !== null) await reportFailure(page);
     return 1;
   } finally {
+    if (child) {
+      let traceFile = '';
+      try {
+        if (existsSync(DIALOG_TRACE_FILE)) traceFile = readFileSync(DIALOG_TRACE_FILE, 'utf8');
+      } catch {
+        traceFile = '';
+      }
+      for (const line of traceReport(traceTexts, traceFile)) console.log(line);
+    }
     if (child) {
       child.kill();
       try {
