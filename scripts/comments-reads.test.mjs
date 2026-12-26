@@ -88,15 +88,14 @@ test('commentsLaunchEnvironment throws naming the path when the stand-in folder 
   }
 });
 
-test('commentsLaunchEnvironment with the folder of makeStandInPath answers PATH equal to that folder then the given system folder and HOME equal to folders.home', () => {
+test('commentsLaunchEnvironment with the folder of makeStandInPath answers PATH equal to that folder alone and HOME equal to folders.home', () => {
   const root = mkdtempSync('/tmp/comments-ok-');
   try {
     const home = join(root, 'home');
     mkdirSync(home, { recursive: true });
     const standIn = makeStandInPath(root);
-    const system = mkdtempSync(join(root, 'system-'));
-    const env = commentsLaunchEnvironment({ PATH: '/usr/bin' }, { home, standIn, systemDirs: [system] });
-    assert.equal(env.PATH, `${standIn}:${system}`);
+    const env = commentsLaunchEnvironment({ PATH: '/usr/bin' }, { home, standIn });
+    assert.equal(env.PATH, standIn);
     assert.equal(env.HOME, home);
   } finally {
     rmSync(root, { recursive: true, force: true });

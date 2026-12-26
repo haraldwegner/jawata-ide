@@ -1,11 +1,11 @@
 // The agent path guard: a test run's PATH holds only the stand-in agent folder, and no real agent program can be found on it.
 // These tests make their folders under the temporary folder and remove them at their end; none reads process.env.PATH or runs a file.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, lstatSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGENT_PROGRAMS, SYSTEM_DIRS, makeStandInPath, realAgentsOnPath, assertNoRealAgent, launchEnvironment, searchPath } from './agent-path.mjs';
+import { AGENT_PROGRAMS, makeStandInPath, realAgentsOnPath, assertNoRealAgent, launchEnvironment } from './agent-path.mjs';
 
 // Runs the body with its own parent folder under the temporary folder, and removes that folder at the end.
 function withParent(body) {
@@ -21,8 +21,8 @@ test('makeStandInPath makes standin-bin with six executable stand-in files', () 
   const dir = makeStandInPath(parent);
   assert.equal(dir, join(parent, 'standin-bin'));
   const names = readdirSync(dir).sort();
-  assert.deepEqual(names, [...AGENT_PROGRAMS].sort());
-  for (const name of names) {
+  assert.deepEqual(names, [...AGENT_PROGRAMS, 'ps'].sort());
+  for (const name of AGENT_PROGRAMS) {
     const file = join(dir, name);
     const text = readFileSync(file, 'utf8');
     assert.ok(text.startsWith('#!/bin/sh'), `${name} does not start with the shell line`);
@@ -54,14 +54,13 @@ test('assertNoRealAgent throws with that file path in its message, and not for t
   assert.doesNotThrow(() => assertNoRealAgent(standIn, standIn));
 }));
 
-test('launchEnvironment keeps DISPLAY, sets HOME and sets PATH to the stand-in folder then the given system folders and nothing else', () => withParent(parent => {
+test('launchEnvironment keeps DISPLAY, sets HOME and sets PATH to the stand-in folder alone', () => withParent(parent => {
   const standIn = makeStandInPath(parent);
   const home = mkdtempSync(join(parent, 'home-'));
-  const system = mkdtempSync(join(parent, 'system-'));
-  const env = launchEnvironment({ DISPLAY: ':99', PATH: '/usr/bin' }, { home, standIn, systemDirs: [system] });
+  const env = launchEnvironment({ DISPLAY: ':99', PATH: '/usr/bin' }, { home, standIn });
   assert.equal(env.DISPLAY, ':99');
   assert.equal(env.HOME, home);
-  assert.equal(env.PATH, `${standIn}:${system}`);
+  assert.equal(env.PATH, standIn);
 }));
 
 test('launchEnvironment throws when the PATH folder holds a real claude file', () => withParent(parent => {
@@ -72,38 +71,29 @@ test('launchEnvironment throws when the PATH folder holds a real claude file', (
     err => err instanceof Error && err.message.includes(join(foreign, 'claude')));
 }));
 
-test('SYSTEM_DIRS is /usr/bin then /bin', () => {
-  assert.deepEqual(SYSTEM_DIRS, ['/usr/bin', '/bin']);
-});
-
-test('searchPath of a stand-in folder is the folder, then /usr/bin and /bin, joined by colons', () => withParent(parent => {
+test('makeStandInPath holds a ps symbolic link to /usr/bin/ps or /bin/ps, and launchEnvironment answers PATH equal to the stand-in folder', () => withParent(parent => {
   const standIn = makeStandInPath(parent);
-  assert.equal(searchPath(standIn), `${standIn}:/usr/bin:/bin`);
+  const link = join(standIn, 'ps');
+  assert.ok(lstatSync(link).isSymbolicLink(), 'ps is not a symbolic link');
+  assert.ok(['/usr/bin/ps', '/bin/ps'].includes(readlinkSync(link)), `ps points to ${readlinkSync(link)}`);
+  assert.ok(existsSync(link), 'ps target does not exist');
+  const home = mkdtempSync(join(parent, 'home-'));
+  const env = launchEnvironment({ PATH: '/usr/bin' }, { home, standIn });
+  assert.equal(env.PATH, standIn);
 }));
 
-test('searchPath with two given system folders is the stand-in folder, then those two, and nothing else', () => withParent(parent => {
-  const standIn = makeStandInPath(parent);
-  const a = mkdtempSync(join(parent, 'a-'));
-  const b = mkdtempSync(join(parent, 'b-'));
-  assert.equal(searchPath(standIn, [a, b]), `${standIn}:${a}:${b}`);
+test('makeStandInPath with two missing ps candidates throws an Error whose message contains both paths', () => withParent(parent => {
+  const m1 = join(parent, 'missing1', 'ps');
+  const m2 = join(parent, 'missing2', 'ps');
+  assert.throws(() => makeStandInPath(parent, [m1, m2]),
+    err => err instanceof Error && err.message.includes(m1) && err.message.includes(m2));
 }));
 
-test('launchEnvironment throws naming the claude file of a given system folder, which the guard now scans', () => withParent(parent => {
+test('launchEnvironment throws naming an unmarked claude file written into the stand-in folder after makeStandInPath', () => withParent(parent => {
   const standIn = makeStandInPath(parent);
   const home = mkdtempSync(join(parent, 'home-'));
-  const system = mkdtempSync(join(parent, 'system-'));
-  writeFileSync(join(system, 'claude'), '');
-  assert.throws(() => launchEnvironment({ PATH: '/usr/bin' }, { home, standIn, systemDirs: [system] }),
-    err => err instanceof Error && err.message.includes(join(system, 'claude')));
-}));
-
-test('launchEnvironment with a given system folder holding only stand-in files passes and answers PATH of the two folders', () => withParent(parent => {
-  const parentA = mkdtempSync(join(parent, 'pa-'));
-  const parentB = mkdtempSync(join(parent, 'pb-'));
-  const standIn = makeStandInPath(parentA);
-  const system = makeStandInPath(parentB);
-  const home = mkdtempSync(join(parent, 'home-'));
-  const env = launchEnvironment({ PATH: '/usr/bin' }, { home, standIn, systemDirs: [system] });
-  assert.equal(env.PATH, `${standIn}:${system}`);
-  assert.equal(env.PATH.split(':').length, 2);
+  const real = join(standIn, 'claude');
+  writeFileSync(real, '');
+  assert.throws(() => launchEnvironment({ PATH: '/usr/bin' }, { home, standIn }),
+    err => err instanceof Error && err.message.includes(real));
 }));

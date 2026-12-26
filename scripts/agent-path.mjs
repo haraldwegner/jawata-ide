@@ -1,6 +1,6 @@
 // The agent path guard: a test run's PATH holds only the stand-in agent folder, and no real agent program can be found on it.
 // This module reads files only in the folders of the PATH text it is given; it never reads process.env.PATH and never runs a file.
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const AGENT_PROGRAMS = ['cursor-agent', 'claude', 'claude-agent-acp', 'agy', 'copilot', 'codex'];
@@ -8,15 +8,12 @@ export const AGENT_PROGRAMS = ['cursor-agent', 'claude', 'claude-agent-acp', 'ag
 const MARKER = '# jawata stand-in agent program';
 const STAND_IN_TEXT = `#!/bin/sh\n${MARKER}\nexit 0\n`;
 
-export const SYSTEM_DIRS = ['/usr/bin', '/bin'];
+// The program the app's shutdown needs: a link to it is made in the stand-in folder, the first of these that exists.
+export const PS_CANDIDATES = ['/usr/bin/ps', '/bin/ps'];
 
-// Stub: the search path text (stand-in folder, then the system folders, nothing else). Not built yet.
-export function searchPath(standIn, systemDirs = SYSTEM_DIRS) {
-  return [standIn, ...systemDirs].join(':');
-}
-
-// Makes <parent>/standin-bin with one executable stand-in file per agent program name; answers the folder's path.
-export function makeStandInPath(parent) {
+// Makes <parent>/standin-bin with one executable stand-in file per agent program name, and a symbolic link named ps
+// to the first of psCandidates that exists (checked each time); throws naming every candidate when none exists. Answers the folder's path.
+export function makeStandInPath(parent, psCandidates = PS_CANDIDATES) {
   const dir = join(parent, 'standin-bin');
   mkdirSync(dir, { recursive: true });
   for (const name of AGENT_PROGRAMS) {
@@ -24,6 +21,11 @@ export function makeStandInPath(parent) {
     writeFileSync(file, STAND_IN_TEXT);
     chmodSync(file, 0o755);
   }
+  const target = psCandidates.find(candidate => existsSync(candidate));
+  if (target === undefined) {
+    throw new Error(`no ps program found; looked at: ${psCandidates.join(', ')}`);
+  }
+  symlinkSync(target, join(dir, 'ps'));
   return dir;
 }
 
@@ -52,10 +54,8 @@ export function assertNoRealAgent(pathText, standIn) {
   }
 }
 
-// Answers a copy of baseEnv with HOME at folders.home and PATH at the search path (stand-in folder, then the system folders), after the guard scans every folder of it.
+// Answers a copy of baseEnv with HOME at folders.home and PATH at the stand-in folder alone, after the guard scans that folder.
 export function launchEnvironment(baseEnv, folders) {
-  const systemDirs = folders.systemDirs ?? SYSTEM_DIRS;
-  const path = searchPath(folders.standIn, systemDirs);
-  assertNoRealAgent(path, folders.standIn);
-  return { ...baseEnv, HOME: folders.home, PATH: path };
+  assertNoRealAgent(folders.standIn, folders.standIn);
+  return { ...baseEnv, HOME: folders.home, PATH: folders.standIn };
 }
