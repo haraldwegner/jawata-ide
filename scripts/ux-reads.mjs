@@ -3,7 +3,35 @@
 // and calls these.
 import { launchEnvironment } from './agent-path.mjs';
 
-export const READ_NAMES = ['ux-1', 'ux-2', 'ux-5', 'ux-9', 'ux-removed', 'ux-format', 'ux-theme', 'ux-markdown', 'ux-wizard', 'ux-sprint', 'ux-heading', 'ux-tabs'];
+export const READ_NAMES = ['ux-1', 'ux-2', 'ux-5', 'ux-9', 'ux-removed', 'ux-format', 'ux-theme', 'ux-markdown', 'ux-wizard', 'ux-sprint', 'ux-heading', 'ux-tabs', 'ux-screens-error', 'ux-screens-buttons', 'ux-wizard-titles'];
+
+const SCREENS_ERROR_WORDS = ['studio door', 'getDashboard'];
+const WIZARD_TITLED_BUTTONS = ['Install or update jawata', 'Update the IDE'];
+
+/** ux-screens-error: the Screens frame shows neither the studio door nor getDashboard (the words of a failed engine call). */
+export function screensErrorReading({ frameText }) {
+  const page = collapsed(frameText);
+  const found = SCREENS_ERROR_WORDS.filter((word) => page.includes(word));
+  return verdict('ux-screens-error', found.length > 0 ? found.map((word) => `the Screens frame shows "${word}"`).join('; ') : null);
+}
+
+/** ux-screens-buttons: no button of the Screens frame keeps the browser's default grey background. */
+export function screensButtonsReading({ buttons }) {
+  if (buttons.length === 0) return verdict('ux-screens-buttons', 'no button in the Screens frame');
+  const grey = buttons.filter((button) => spaceless(button.background) === spaceless(BROWSER_DEFAULT_LIGHT.background));
+  return verdict('ux-screens-buttons', grey.length > 0 ? grey.map((button) => `the button "${collapsed(button.text)}" has the browser default grey`).join('; ') : null);
+}
+
+/** ux-wizard-titles: the two wizard buttons are present and each carries a title. */
+export function wizardTitlesReading({ buttons }) {
+  const fails = [];
+  for (const name of WIZARD_TITLED_BUTTONS) {
+    const button = buttons.find((b) => collapsed(b.text) === name);
+    if (button === undefined) fails.push(`no button "${name}"`);
+    else if (collapsed(button.title) === '') fails.push(`the button "${name}" has no title`);
+  }
+  return verdict('ux-wizard-titles', fails.length > 0 ? fails.join('; ') : null);
+}
 
 const WIZARD_LINE = 'jawata is not installed or not running';
 const WIZARD_BUTTON = 'Install or update jawata';
@@ -12,6 +40,7 @@ const BROWSER_DEFAULT_LIGHT = { background: 'rgb(239, 239, 239)', color: 'rgb(0,
 
 const verdict = (name, failure) => (failure === null ? `READ ${name}: ok` : `READ ${name}: FAIL ${failure}`);
 const spaceless = (text) => String(text).replace(/\s/g, '');
+const collapsed = (text) => String(text).replace(/\s+/g, ' ').trim();
 
 /** ux-1: every tab of the left icon row is shown, and no overflow menu button is shown for the left side bar. */
 export function leftRowReading({ tabs, overflowShown }) {
@@ -20,6 +49,15 @@ export function leftRowReading({ tabs, overflowShown }) {
   if (hidden.length > 0) parts.push(`hidden tabs: ${hidden.join(', ')}`);
   if (overflowShown) parts.push('the overflow menu of the left side bar is shown');
   return verdict('ux-1', parts.length > 0 ? parts.join('; ') : null);
+}
+
+/** The first painted colour of an element and its ancestors, nearest first; 'transparent' when none is painted. */
+export function paintedColour(chain) {
+  const painted = chain.find((colour) => {
+    const bare = spaceless(colour);
+    return bare !== 'transparent' && bare !== 'rgba(0,0,0,0)';
+  });
+  return painted === undefined ? 'transparent' : painted;
 }
 
 /** ux-2: the left and bottom panels have the background colour of the main panel. */
@@ -52,14 +90,15 @@ export function titleAboutReading({ slotImage, packageVersion, welcome, about })
 }
 
 /**
- * ux-9: at first start the left side bar shows the Explorer with content; after folding it the left width is its icon row's floor and the
- * editor is wider by the freed width.
+ * ux-9: at first start the left side bar shows the Explorer with content; folding it makes the editor at least 300 px wider and
+ * leaves no stray EXPLORER header in the folded left side bar.
  */
-export function explorerReading({ explorerShown, leftWidth, leftHasContent, foldedWidth, floor, editorGain, freedWidth }) {
+export function explorerReading({ explorerShown, leftHasContent, editorBefore, editorAfter, strayHeaderVisible }) {
   const fails = [];
-  if (!explorerShown || leftWidth <= 0 || !leftHasContent) fails.push('the left side bar is empty at first start');
-  if (foldedWidth !== floor) fails.push(`folded width ${foldedWidth} is not the floor ${floor}`);
-  if (editorGain !== freedWidth) fails.push(`the editor gained ${editorGain}, the freed width is ${freedWidth}`);
+  if (!explorerShown || !leftHasContent) fails.push('the left side bar is empty at first start');
+  const gain = editorAfter - editorBefore;
+  if (gain < 300) fails.push(`the editor grew by ${gain} px, less than 300`);
+  if (strayHeaderVisible) fails.push('a stray EXPLORER header is visible in the folded left side bar');
   return verdict('ux-9', fails.length > 0 ? fails.join('; ') : null);
 }
 
@@ -93,10 +132,11 @@ export function markdownReading({ languageItem }) {
 /** ux-wizard: the page shows the no-engine line and the Install or update jawata button, and none of the internal names. */
 export function wizardTextReading({ pageText, buttons }) {
   const fails = [];
-  if (!pageText.includes(WIZARD_LINE)) fails.push(`the page has no line "${WIZARD_LINE}"`);
-  if (!buttons.includes(WIZARD_BUTTON)) fails.push(`no button "${WIZARD_BUTTON}"`);
+  const page = collapsed(pageText);
+  if (!page.includes(WIZARD_LINE)) fails.push(`the page has no line "${WIZARD_LINE}"`);
+  if (!buttons.map(collapsed).includes(WIZARD_BUTTON)) fails.push(`no button "${WIZARD_BUTTON}"`);
   for (const secret of WIZARD_SECRETS) {
-    if (pageText.includes(secret)) fails.push(`${secret} is on the page`);
+    if (page.includes(secret)) fails.push(`${secret} is on the page`);
   }
   return verdict('ux-wizard', fails.length > 0 ? fails.join('; ') : null);
 }

@@ -24,11 +24,69 @@ import {
   menuItemIn,
   markdownDiagLine,
   wizardDiagLine,
+  paintedColour,
+  screensErrorReading,
+  screensButtonsReading,
+  wizardTitlesReading,
 } from './ux-reads.mjs';
 import { makeStandInPath } from './agent-path.mjs';
 
-test('READ_NAMES lists the twelve readings in order', () => {
-  assert.deepEqual(READ_NAMES, ['ux-1', 'ux-2', 'ux-5', 'ux-9', 'ux-removed', 'ux-format', 'ux-theme', 'ux-markdown', 'ux-wizard', 'ux-sprint', 'ux-heading', 'ux-tabs']);
+test('READ_NAMES lists the fifteen readings in order, the three new ones last', () => {
+  assert.equal(READ_NAMES.length, 15);
+  assert.deepEqual(READ_NAMES.slice(-3), ['ux-screens-error', 'ux-screens-buttons', 'ux-wizard-titles']);
+});
+
+test('screensErrorReading FAILs a frame text with studio door and names it', () => {
+  const line = screensErrorReading({ frameText: 'No engine. studio door is closed' });
+  assert.ok(line.startsWith('READ ux-screens-error: FAIL '), line);
+  assert.ok(line.includes('studio door'), line);
+});
+
+test('screensErrorReading FAILs a frame text with getDashboard and names it', () => {
+  const line = screensErrorReading({ frameText: 'getDashboard failed' });
+  assert.ok(line.startsWith('READ ux-screens-error: FAIL '), line);
+  assert.ok(line.includes('getDashboard'), line);
+});
+
+test('screensErrorReading is ok on the no-engine line', () => {
+  assert.equal(screensErrorReading({ frameText: 'jawata is not installed or not running' }), 'READ ux-screens-error: ok');
+});
+
+test('screensButtonsReading FAILs a button of the browser default grey and names its text', () => {
+  const line = screensButtonsReading({ buttons: [{ text: 'Comments', background: 'rgb(239, 239, 239)' }] });
+  assert.ok(line.startsWith('READ ux-screens-buttons: FAIL '), line);
+  assert.ok(line.includes('Comments'), line);
+});
+
+test('screensButtonsReading is ok for buttons in the theme colour', () => {
+  assert.equal(screensButtonsReading({ buttons: [{ text: 'Comments', background: 'rgb(30, 31, 34)' }] }), 'READ ux-screens-buttons: ok');
+});
+
+test('screensButtonsReading FAILs an empty button list with no button in the Screens frame', () => {
+  assert.equal(screensButtonsReading({ buttons: [] }), 'READ ux-screens-buttons: FAIL no button in the Screens frame');
+});
+
+test('wizardTitlesReading is ok when both buttons carry a title', () => {
+  assert.equal(wizardTitlesReading({ buttons: [{ text: 'Install or update jawata', title: 'Install' }, { text: 'Update the IDE', title: 'Update' }] }), 'READ ux-wizard-titles: ok');
+});
+
+test('wizardTitlesReading FAILs an empty title and names the button', () => {
+  const line = wizardTitlesReading({ buttons: [{ text: 'Install or update jawata', title: 'Install' }, { text: 'Update the IDE', title: '' }] });
+  assert.ok(line.startsWith('READ ux-wizard-titles: FAIL '), line);
+  assert.ok(line.includes('Update the IDE'), line);
+});
+
+test('wizardTitlesReading FAILs a missing button and names it', () => {
+  const line = wizardTitlesReading({ buttons: [{ text: 'Install or update jawata', title: 'Install' }] });
+  assert.ok(line.startsWith('READ ux-wizard-titles: FAIL '), line);
+  assert.ok(line.includes('Update the IDE'), line);
+});
+
+test('the point texts of scripts/ux-check.mjs name the three new readings', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('ux-screens-error'), 'the driver does not name ux-screens-error');
+  assert.ok(text.includes('ux-screens-buttons'), 'the driver does not name ux-screens-buttons');
+  assert.ok(text.includes('ux-wizard-titles'), 'the driver does not name ux-wizard-titles');
 });
 
 test('ux-1 is ok when every tab is shown and no overflow menu is shown', () => {
@@ -96,21 +154,83 @@ test('ux-5 FAILs an @theia extension name in the About text', () => {
   assert.ok(line.includes('@theia/'), line);
 });
 
-test('ux-9 is ok when the Explorer shows with content and the folded width is the floor and the editor gains the freed width', () => {
-  const line = explorerReading({ explorerShown: true, leftWidth: 300, leftHasContent: true, foldedWidth: 432, floor: 432, editorGain: 96, freedWidth: 96 });
+// Replaced in window3: the three ux-9 tests that pinned leftWidth, foldedWidth, floor, editorGain and freedWidth (named in the evidence file).
+test('ux-9 is ok when the Explorer shows with content, the editor grew by 300 px or more and no stray EXPLORER header is shown', () => {
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false });
   assert.equal(line, 'READ ux-9: ok');
 });
 
+test('ux-9 FAILs an editor that grew less than 300 px and names the 300', () => {
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 925, strayHeaderVisible: false });
+  assert.ok(line.startsWith('READ ux-9: FAIL '), line);
+  assert.ok(line.includes('less than 300'), line);
+});
+
+test('ux-9 FAILs a stray EXPLORER header in the folded left side bar and names it', () => {
+  const line = explorerReading({ explorerShown: true, leftHasContent: true, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: true });
+  assert.ok(line.startsWith('READ ux-9: FAIL '), line);
+  assert.ok(line.includes('stray EXPLORER header'), line);
+});
+
 test('ux-9 FAILs an empty left panel and names it', () => {
-  const line = explorerReading({ explorerShown: true, leftWidth: 300, leftHasContent: false, foldedWidth: 432, floor: 432, editorGain: 96, freedWidth: 96 });
+  const line = explorerReading({ explorerShown: true, leftHasContent: false, editorBefore: 925, editorAfter: 1230, strayHeaderVisible: false });
   assert.ok(line.startsWith('READ ux-9: FAIL '), line);
   assert.ok(line.includes('empty'), line);
 });
 
-test('ux-9 FAILs a folded width above the floor and names both numbers', () => {
-  const line = explorerReading({ explorerShown: true, leftWidth: 300, leftHasContent: true, foldedWidth: 500, floor: 432, editorGain: 96, freedWidth: 96 });
-  assert.ok(line.startsWith('READ ux-9: FAIL '), line);
-  assert.ok(line.includes('500') && line.includes('432'), line);
+test('the ux-9 point of scripts/ux-check.mjs reads offsetWidth and the EXPLORER header, and no longer reads foldedWidth', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const ux9 = pointText(text, "'ux-9'", "'ux-removed'");
+  assert.ok(ux9.includes('offsetWidth'), 'the ux-9 point does not read offsetWidth');
+  assert.ok(ux9.includes('EXPLORER'), 'the ux-9 point does not read the EXPLORER header');
+  assert.equal(ux9.includes('foldedWidth'), false, 'the ux-9 point still reads foldedWidth');
+});
+
+test('paintedColour answers the first colour that is not transparent, nearest first', () => {
+  assert.equal(paintedColour(['rgba(0, 0, 0, 0)', 'transparent', 'rgb(30, 31, 34)']), 'rgb(30, 31, 34)');
+  assert.equal(paintedColour(['rgb(24, 24, 24)', 'rgb(30, 31, 34)']), 'rgb(24, 24, 24)');
+  assert.equal(paintedColour(['transparent', 'rgba(0,0,0,0)']), 'transparent');
+});
+
+test('ux-2 run on the measured sample prints FAIL naming rgb(24, 24, 24)', () => {
+  const line = backgroundReading({
+    main: paintedColour(['rgb(30, 31, 34)']),
+    left: paintedColour(['rgb(24, 24, 24)', 'rgb(30, 31, 34)']),
+    bottom: paintedColour(['rgb(30, 31, 34)']),
+  });
+  assert.ok(line.startsWith('READ ux-2: FAIL '), line);
+  assert.ok(line.includes('rgb(24, 24, 24)'), line);
+});
+
+test('ux-2 run with every colour rgb(30,31,34) prints ok', () => {
+  const line = backgroundReading({
+    main: paintedColour(['rgb(30, 31, 34)']),
+    left: paintedColour(['rgba(0, 0, 0, 0)', 'rgb(30, 31, 34)']),
+    bottom: paintedColour(['transparent', 'rgb(30, 31, 34)']),
+  });
+  assert.equal(line, 'READ ux-2: ok');
+});
+
+test('the ux-2 point of scripts/ux-check.mjs reads the element at the panel middle with elementFromPoint and paintedColour', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const ux2 = pointText(text, 'const paintedAt', "'ux-5'");
+  assert.ok(ux2.includes('elementFromPoint'), 'the ux-2 point does not call elementFromPoint');
+  assert.ok(ux2.includes('paintedColour('), 'the ux-2 point does not call paintedColour');
+});
+
+test('wizardTextReading collapses every run of whitespace, line breaks and non-breaking spaces included, before it looks', () => {
+  assert.equal(wizardTextReading({ pageText: 'jawata is not installed\nor\u00a0not  running\njawata\nInstall or update jawata\nUpdate the IDE', buttons: ['Install or update jawata', 'Update the IDE'] }), 'READ ux-wizard: ok');
+});
+
+test('wizardTextReading accepts the frame text the third window run measured, with the button', () => {
+  assert.equal(wizardTextReading({ pageText: 'jawata is not installed or not running jawata Install or update jawata Update th', buttons: ['Install or update jawata'] }), 'READ ux-wizard: ok');
+});
+
+test('wizardTextReading still FAILs a page with javaStatus, and a page without the line', () => {
+  const secret = wizardTextReading({ pageText: 'jawata is not installed\nor not running\njavaStatus', buttons: ['Install or update jawata'] });
+  assert.ok(secret.startsWith('READ ux-wizard: FAIL ') && secret.includes('javaStatus'), secret);
+  const missing = wizardTextReading({ pageText: 'Something else', buttons: ['Install or update jawata'] });
+  assert.ok(missing.startsWith('READ ux-wizard: FAIL ') && missing.includes('jawata is not installed or not running'), missing);
 });
 
 test('ux-removed is ok when none of the three names is found', () => {

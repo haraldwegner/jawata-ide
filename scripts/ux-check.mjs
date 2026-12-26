@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, diagLine, menuItemIn, markdownDiagLine, wizardDiagLine } from './ux-reads.mjs';
+import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, diagLine, menuItemIn, markdownDiagLine, wizardDiagLine, paintedColour, screensErrorReading, screensButtonsReading, wizardTitlesReading } from './ux-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
 import { commentsLaunchArguments, frameWithButton, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed, unfoldScreensView, openExplorer } from './comments-reads.mjs';
 import { WIZARD_COMMAND_LABEL } from './wizard-reads.mjs';
@@ -176,14 +176,29 @@ async function main() {
     });
 
     // ux-2: the colours of the left and bottom panels against the main panel
-    await point(results, 'ux-2', async () => {
-      const colour = (sel) => page.evaluate((s) => getComputedStyle(document.querySelector(s)).backgroundColor, sel);
-      return backgroundReading({
-        main: await colour('#theia-main-content-panel'),
-        left: await colour('#theia-left-content-panel'),
-        bottom: await colour('#theia-bottom-content-panel'),
-      });
-    });
+    // The colour painted at the middle of a panel: the element elementFromPoint finds there and its ancestors, nearest first, through paintedColour.
+    // A panel with no height is 'not shown'.
+    const paintedAt = async (sel) => {
+      const chain = await page.evaluate((s) => {
+        const panel = document.querySelector(s);
+        if (!panel) return null;
+        const box = panel.getBoundingClientRect();
+        if (box.height === 0) return null;
+        let node = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        const colours = [];
+        while (node) {
+          colours.push(getComputedStyle(node).backgroundColor);
+          node = node.parentElement;
+        }
+        return colours;
+      }, sel);
+      return chain === null ? 'not shown' : paintedColour(chain);
+    };
+    await point(results, 'ux-2', async () => backgroundReading({
+      main: await paintedAt('#theia-main-content-panel'),
+      left: await paintedAt('#theia-left-content-panel'),
+      bottom: await paintedAt('#theia-bottom-content-panel'),
+    }));
 
     // ux-5: the slot image, the welcome page and the About dialog, the version line (inferred selectors for the two pages)
     await point(results, 'ux-5', async () => {
@@ -207,10 +222,8 @@ async function main() {
     // ux-9: the Explorer at first start, then the left side bar folded (Ctrl+B, inferred), the strip's floor, the editor's gain
     await point(results, 'ux-9', async () => {
       const measure = () => page.evaluate(() => ({
-        left: document.querySelector('#theia-left-content-panel').offsetWidth,
         main: document.querySelector('#theia-main-content-panel').offsetWidth,
         content: document.querySelector('#theia-left-content-panel').innerText.trim().length,
-        floor: parseFloat(document.querySelector('.jawata-sidebar-strip')?.style.minWidth || '0'),
         explorerShown: !!document.querySelector('.lm-TabBar.theia-app-left .lm-mod-current'),
       }));
       const before = await measure();
@@ -219,18 +232,19 @@ async function main() {
       if (explorerCurrent) await page.click('#shell-tab-explorer-view-container');
       await sleep(WAIT.settleMs);
       const after = await measure();
+      // A stray EXPLORER header: an element in the left side bar whose text is exactly EXPLORER and that has a box.
+      const strayHeaderVisible = await page.evaluate(() => [...document.querySelectorAll('#theia-left-content-panel *')].some((el) =>
+        el.textContent.trim() === 'EXPLORER' && el.offsetHeight > 0 && el.offsetWidth > 0));
       // The same tab again reopens the side bar for the points that follow.
       const folded = await page.evaluate(() => !!document.querySelector('#theia-left-content-panel.theia-mod-collapsed'));
       if (folded) await page.click('#shell-tab-explorer-view-container');
       await sleep(WAIT.settleMs);
       return explorerReading({
         explorerShown: before.explorerShown,
-        leftWidth: before.left,
         leftHasContent: before.content > 0,
-        foldedWidth: after.left,
-        floor: after.floor,
-        editorGain: after.main - before.main,
-        freedWidth: before.left - after.left,
+        editorBefore: before.main,
+        editorAfter: after.main,
+        strayHeaderVisible,
       });
     });
 
@@ -385,6 +399,13 @@ async function main() {
       });
     });
 
+    // ux-wizard-titles: the titles of the two wizard buttons, in the frame that holds the Install or update jawata button
+    await point(results, 'ux-wizard-titles', async () => {
+      const frame = await frameWithButton(page, 'Install or update jawata');
+      const buttons = frame === null ? [] : await frame.evaluate(() => [...document.querySelectorAll('button')].map((b) => ({ text: b.innerText, title: b.getAttribute('title') ?? '' })));
+      return wizardTitlesReading({ buttons });
+    });
+
     // ux-sprint: the view part names (inferred selectors)
     await point(results, 'ux-sprint', async () => sprintReading({
       parts: await page.evaluate(() => [...document.querySelectorAll('.theia-view-container .part .header .label, .theia-view-container .part .title')].map((e) => e.textContent.trim())),
@@ -401,6 +422,34 @@ async function main() {
       }
       if (frame === null) return headingReading({ heading: '' });
       return headingReading({ heading: await frame.evaluate(() => document.querySelector('h1')?.textContent ?? '') });
+    });
+
+    // The Screens frame of ux-screens-error and ux-screens-buttons: unfolded and found as ux-heading finds it, by its Comments button.
+    const screensFrame = async () => {
+      if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
+      const until = Date.now() + WAIT.docMs;
+      let frame = null;
+      while (frame === null && Date.now() < until) {
+        frame = await frameWithButton(page, 'Comments');
+        if (frame === null) await sleep(WAIT.settleMs);
+      }
+      return frame;
+    };
+
+    // ux-screens-error: the Screens frame's text shows no engine-call failure words
+    await point(results, 'ux-screens-error', async () => {
+      const frame = await screensFrame();
+      if (frame === null) return 'READ ux-screens-error: FAIL no frame holds the Comments button';
+      return screensErrorReading({ frameText: await frame.evaluate(() => document.body.innerText) });
+    });
+
+    // ux-screens-buttons: the Screens frame's buttons are not in the browser's default grey
+    await point(results, 'ux-screens-buttons', async () => {
+      const frame = await screensFrame();
+      if (frame === null) return 'READ ux-screens-buttons: FAIL no frame holds the Comments button';
+      return screensButtonsReading({
+        buttons: await frame.evaluate(() => [...document.querySelectorAll('button')].map((b) => ({ text: b.innerText.trim(), background: getComputedStyle(b).backgroundColor }))),
+      });
     });
 
     // ux-tabs: the Screens tab buttons' colours (inferred selector)

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { firstOverflowingTab, stripFloorWidth, defaultLeftWidth, leftStartPlan, foldedLeftWidth, LEFT_TAB_WIDTH_PX, SIDE_CONTROLS_WIDTH_PX, LAYOUT_CSS } from '../src/browser/layout-decision.js';
+import { firstOverflowingTab, stripFloorWidth, defaultLeftWidth, leftStartPlan, foldedLeftWidth, leftBarOrientation, FOLDED_LEFT_WIDTH_PX, LEFT_TAB_WIDTH_PX, SIDE_CONTROLS_WIDTH_PX, LAYOUT_CSS } from '../src/browser/layout-decision.js';
 
 /** Tabs laid out one after another at the given width, as the strip lays them. */
 const tabsOf = (count, width) => Array.from({ length: count }, (_, i) => ({ offsetLeft: i * width, offsetWidth: width }));
@@ -44,11 +44,27 @@ test('leftStartPlan opens the Explorer for no saved layout with and without a wo
   assert.equal(leftStartPlan({ hasSavedLayout: true, hasWorkspace: true }).openExplorer, false);
 });
 
-test('foldedLeftWidth of six and seven tabs equals the default width, so the folded side bar holds exactly the icon row', () => {
-  assert.equal(foldedLeftWidth({ tabCount: 6 }), 353);
-  assert.equal(foldedLeftWidth({ tabCount: 7 }), 397);
-  assert.equal(foldedLeftWidth({ tabCount: 6 }), defaultLeftWidth({ tabCount: 6 }));
-  assert.equal(foldedLeftWidth({ tabCount: 7 }), defaultLeftWidth({ tabCount: 7 }));
+test('foldedLeftWidth is FOLDED_LEFT_WIDTH_PX, 48 px, for six and seven tabs alike', () => {
+  assert.equal(FOLDED_LEFT_WIDTH_PX, 48);
+  assert.equal(foldedLeftWidth({ tabCount: 6 }), 48);
+  assert.equal(foldedLeftWidth({ tabCount: 7 }), 48);
+});
+
+test('a folded left side bar is at least 300 px narrower than the default width for six tabs', () => {
+  assert.ok(defaultLeftWidth({ tabCount: 6 }) - foldedLeftWidth({ tabCount: 6 }) >= 300);
+});
+
+test('leftBarOrientation is vertical for a collapsed left bar and horizontal for an open one', () => {
+  assert.equal(leftBarOrientation({ collapsed: true }), 'vertical');
+  assert.equal(leftBarOrientation({ collapsed: false }), 'horizontal');
+});
+
+test('LAYOUT_CSS gives the folded left side bar a column of FOLDED_LEFT_WIDTH_PX width with no height floor', () => {
+  const px = `${FOLDED_LEFT_WIDTH_PX}px`;
+  const body = ruleBody(LAYOUT_CSS, '#theia-app-shell #theia-left-content-panel.theia-mod-collapsed .theia-app-sidebar-container.jawata-sidebar-strip');
+  for (const declaration of ['flex-direction: column;', 'height: auto;', 'min-height: 0;', 'max-height: none;', `width: ${px};`, `min-width: ${px};`, `max-width: ${px};`]) {
+    assert.ok(new RegExp(`(^|[\\s{;])${declaration.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(body), `the folded rule lacks ${declaration}`);
+  }
 });
 
 test('the layout frontend module calls defaultLeftWidth, leftStartPlan and foldedLeftWidth', () => {

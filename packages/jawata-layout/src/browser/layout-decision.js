@@ -5,6 +5,8 @@
 export const LEFT_TAB_WIDTH_PX = 44;
 // The width of the left strip's other controls: the overflow menu and the gear, beside the tabs.
 export const SIDE_CONTROLS_WIDTH_PX = 89;
+// The width of a folded left side bar: Theia's own folded shape, a single column of icons 48 px wide.
+export const FOLDED_LEFT_WIDTH_PX = 48;
 
 // The minimum body height of a view of the side bars, in pixels, and the views it applies to. Why: Theia reads a part's minimum
 // height from the computed min-height of the part's .body element at every layout (node_modules/@theia/core/lib/browser/view-container.js
@@ -31,6 +33,15 @@ export const LAYOUT_CSS = `
 #theia-app-shell #theia-left-content-panel.theia-mod-collapsed,
 #theia-app-shell #theia-right-content-panel.theia-mod-collapsed {
   max-width: none;
+}
+#theia-app-shell #theia-left-content-panel.theia-mod-collapsed .theia-app-sidebar-container.jawata-sidebar-strip {
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  width: ${FOLDED_LEFT_WIDTH_PX}px;
+  min-width: ${FOLDED_LEFT_WIDTH_PX}px;
+  max-width: ${FOLDED_LEFT_WIDTH_PX}px;
 }
 .jawata-sidebar-strip .theia-sidebar-menu {
   flex-direction: row;
@@ -98,7 +109,12 @@ export function leftStartPlan({ hasSavedLayout }) {
   return { openExplorer: !hasSavedLayout };
 }
 
-/** The width of a folded left side bar: the icon row's width, the same as the default, so the editor takes the rest of the width. */
+/** The width of a folded left side bar: a single column of icons, whatever the tab count, so the editor takes the freed width. */
 export function foldedLeftWidth({ tabCount }) {
-  return defaultLeftWidth({ tabCount });
+  return FOLDED_LEFT_WIDTH_PX;
+}
+
+/** The orientation of the left tab bar: vertical while the side bar is folded (a column of icons), horizontal while it is open. */
+export function leftBarOrientation({ collapsed }) {
+  return collapsed ? 'vertical' : 'horizontal';
 }

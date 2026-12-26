@@ -42,3 +42,34 @@ test('the radius and gap rules are still in the text', () => {
     assert.ok(splitRule, 'no rule for #theia-left-right-split-panel');
     assert.ok(splitRule.body.includes(`padding: ${GAP_PX}px`), splitRule.body);
 });
+
+// The side panel of the left bar: .theia-side-panel (node_modules/@theia/core/src/browser/style/sidepanel.css lines 165-167).
+// The terminal widget: .terminal-container (node_modules/@theia/terminal/src/browser/style/terminal.css lines 17-21).
+// The terminal canvas border: .xterm .xterm-screen canvas (terminal.css lines 24-26).
+test('a rule names the left side panel and the terminal widget and sets the editor colour', () => {
+    const rule = rules(PANELS_CSS).find(r =>
+        r.selector.includes('#theia-left-side-panel') && r.selector.includes('.terminal-container'));
+    assert.ok(rule, 'no rule names #theia-left-side-panel and .terminal-container');
+    const value = rule.body.match(/background:\s*([^;]+);/);
+    assert.ok(value, rule.body);
+    assert.equal(value[1].trim(), EDITOR_COLOUR);
+});
+
+test('no rule names the side panel or the terminal widget with a colour other than the editor colour or transparent', () => {
+    const names = ['theia-side-panel', 'theia-left-side-panel', '.terminal-container'];
+    for (const rule of rules(PANELS_CSS)) {
+        if (!names.some(name => rule.selector.includes(name))) continue;
+        const values = [...rule.body.matchAll(/background(?:-color)?:\s*([^;]+);/g)].map(m => m[1].trim());
+        for (const value of values) {
+            assert.ok(value === EDITOR_COLOUR || value === 'transparent', `${rule.selector}: ${value}`);
+        }
+    }
+});
+
+test('a rule names the terminal canvas and sets its border to the editor colour', () => {
+    const rule = rules(PANELS_CSS).find(r => r.selector.includes('.xterm .xterm-screen canvas'));
+    assert.ok(rule, 'no rule names .xterm .xterm-screen canvas');
+    const value = rule.body.match(/border:\s*1px solid\s*([^;]+);/);
+    assert.ok(value, rule.body);
+    assert.equal(value[1].trim(), EDITOR_COLOUR);
+});

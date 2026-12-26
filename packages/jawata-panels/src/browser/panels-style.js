@@ -29,4 +29,12 @@ ${SELECTORS} {
 #theia-bottom-content-panel {
   background: var(--theia-editor-background);
 }
+#theia-left-content-panel .theia-side-panel,
+#theia-left-side-panel,
+#theia-bottom-content-panel .terminal-container {
+  background: var(--theia-editor-background);
+}
+#theia-bottom-content-panel .xterm .xterm-screen canvas {
+  border: 1px solid var(--theia-editor-background);
+}
 `;
