@@ -14,6 +14,9 @@ export const GAP_PX = 8;
 
 const SELECTORS = AREAS.map(area => area.selector).join(',\n');
 
+// The last two rules keep the left side bar's icon row fixed. Its content panel gets overflow clip, which cannot be scrolled (overflow hidden
+// still moves scrollTop when a child is scrolled into view), and its panel child, other than the icon row, has min-height 0, so the layout gives
+// it the height left after the 48 px icon row. The 52 px overflow is settled at the window run, not here.
 export const PANELS_CSS = `#theia-app-shell {
   background: var(--theia-titleBar-activeBackground, #3c3c3c);
 }
@@ -39,5 +42,11 @@ ${SELECTORS} {
 }
 #theia-bottom-content-panel .xterm .xterm-screen canvas.xterm-link-layer {
   border: none;
+}
+#theia-left-content-panel {
+  overflow: clip;
+}
+#theia-left-content-panel > .lm-Panel:not(.theia-app-sidebar-container) {
+  min-height: 0;
 }
 `;
