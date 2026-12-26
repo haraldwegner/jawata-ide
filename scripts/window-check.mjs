@@ -12,13 +12,11 @@ import {
 // ---- Selectors, waits and key chords. Inferred from Theia's sources; settled at the first window run. ----
 const SEL = {
   shell: '#theia-app-shell',
-  extSearch: '.theia-vsx-extensions-search-bar input',
   extRow: '.theia-vsx-extension, .vsx-extension-row',
   aboutDialog: '.theia-aboutDialog',
   paletteRow: '.quick-input-list .monaco-list-row',
 };
 const KEYS = {
-  openExtensions: ['Control', 'Shift', 'KeyX'],
   palette: 'F1',
   confirm: 'Enter',
   close: 'Escape',
@@ -33,7 +31,6 @@ const DEBUG_PORT = 9341;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const PROFILE = '/tmp/28l-ide-window-profile';
 const APP_LOG = '/tmp/28l-ide-window-home/app.log';
-const BUILTIN_QUERY = '@builtin';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
@@ -71,14 +68,9 @@ async function jsonVersionAnswers() {
 }
 
 async function readExtensions(page) {
-  await page.keyboard.down(KEYS.openExtensions[0]);
-  await page.keyboard.down(KEYS.openExtensions[1]);
-  await page.keyboard.press(KEYS.openExtensions[2]);
-  await page.keyboard.up(KEYS.openExtensions[1]);
-  await page.keyboard.up(KEYS.openExtensions[0]);
-  await page.waitForSelector(SEL.extSearch, { timeout: WAIT.uiMs });
-  await page.click(SEL.extSearch, { clickCount: 3 });
-  await page.type(SEL.extSearch, BUILTIN_QUERY);
+  await page.keyboard.press(KEYS.palette);
+  await page.keyboard.type('Show Built-in Extensions');
+  await page.keyboard.press(KEYS.confirm);
   await page.waitForSelector(SEL.extRow, { timeout: WAIT.uiMs });
   await sleep(WAIT.uiMs / 10);
   const texts = await page.$$eval(SEL.extRow, (els) => els.map((e) => (e.querySelector('.name') ? e.querySelector('.name').innerText : e.innerText)));
