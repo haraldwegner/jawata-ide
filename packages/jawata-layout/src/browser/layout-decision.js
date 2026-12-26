@@ -1,6 +1,11 @@
 // The decisions of the jawata side bars, as plain functions with no Theia import, so the tests run without the app.
 // layout-frontend-module.js applies them to Theia's side panel handler.
 
+// The width of one tab of the left icon row: the 48 px icon and no padding (the chief engineer's ruling of the layout2 piece).
+export const LEFT_TAB_WIDTH_PX = 44;
+// The width of the left strip's other controls: the overflow menu and the gear, beside the tabs.
+export const SIDE_CONTROLS_WIDTH_PX = 89;
+
 // The minimum body height of a view of the side bars, in pixels, and the views it applies to. Why: Theia reads a part's minimum
 // height from the computed min-height of the part's .body element at every layout (node_modules/@theia/core/lib/browser/view-container.js
 // lines 985-992), while initialSize is a weight applied once, so a view can be squeezed to about 60 px. Read from Theia's source;
@@ -29,6 +34,17 @@ export const LAYOUT_CSS = `
 }
 .jawata-sidebar-strip .theia-sidebar-menu {
   flex-direction: row;
+}
+.lm-TabBar.theia-app-left.jawata-sidebar-left .lm-TabBar-tab {
+  width: ${LEFT_TAB_WIDTH_PX}px;
+  min-width: ${LEFT_TAB_WIDTH_PX}px;
+  max-width: ${LEFT_TAB_WIDTH_PX}px;
+  padding-left: 0;
+  padding-right: 0;
+  box-sizing: border-box;
+}
+.lm-TabBar.theia-app-left.jawata-sidebar-left .lm-TabBar-tabIcon {
+  width: ${LEFT_TAB_WIDTH_PX}px;
 }
 .lm-TabBar.theia-app-left.jawata-sidebar-left .lm-TabBar-tab.lm-mod-current,
 .lm-TabBar.theia-app-right.jawata-sidebar-right .lm-TabBar-tab.lm-mod-current {
@@ -72,9 +88,9 @@ export function stripFloorWidth({ collapsed, tabCount, menuCount, tabWidth }) {
   return Math.max(tabWidth, (tabCount + menuCount) * tabWidth);
 }
 
-/** The default width of the left side bar: the whole icon row, every tab and menu, visible without the overflow menu. */
-export function defaultLeftWidth({ tabCount, menuCount, tabWidth }) {
-  return stripFloorWidth({ collapsed: true, tabCount, menuCount, tabWidth });
+/** The default width of the left side bar: every tab of the icon row at its LEFT_TAB_WIDTH_PX, and the side controls beside them. */
+export function defaultLeftWidth({ tabCount }) {
+  return tabCount * LEFT_TAB_WIDTH_PX + SIDE_CONTROLS_WIDTH_PX;
 }
 
 /** Whether the left side bar starts open on the Explorer: on a first start (no saved layout), whether or not a folder is open. */
@@ -82,7 +98,7 @@ export function leftStartPlan({ hasSavedLayout }) {
   return { openExplorer: !hasSavedLayout };
 }
 
-/** The width of a folded left side bar: the icon row's floor and no more, so the editor takes the rest of the width. */
-export function foldedLeftWidth({ tabCount, menuCount, tabWidth }) {
-  return stripFloorWidth({ collapsed: true, tabCount, menuCount, tabWidth });
+/** The width of a folded left side bar: the icon row's width, the same as the default, so the editor takes the rest of the width. */
+export function foldedLeftWidth({ tabCount }) {
+  return defaultLeftWidth({ tabCount });
 }

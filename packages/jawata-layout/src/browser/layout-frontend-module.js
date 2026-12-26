@@ -44,7 +44,7 @@ class JawataSidePanelHandler extends SidePanelHandler {
     if (this.side !== 'left') {
       return super.getDefaultPanelSize();
     }
-    return defaultLeftWidth({ tabCount: this.tabBar.titles.length, menuCount: this.jawataMenus ?? 0, tabWidth: TAB_WIDTH });
+    return defaultLeftWidth({ tabCount: this.tabBar.titles.length });
   }
 
   // A collapsed side panel gets its width from the strip: Lumino's BoxLayout takes the minimum width of the container from its children, and with the strip on top the stock 48px of the strip's min-width no longer holds the panel open (28l S9b round 3).
@@ -55,7 +55,7 @@ class JawataSidePanelHandler extends SidePanelHandler {
     const collapsed = this.container.hasClass('theia-mod-collapsed');
     const counts = { tabCount: this.tabBar.titles.length, menuCount: this.jawataMenus ?? 0, tabWidth: TAB_WIDTH };
     // A folded left side bar keeps the icon row's width only, so the editor takes the freed width.
-    const floor = collapsed && this.side === 'left' ? foldedLeftWidth(counts) : stripFloorWidth({ collapsed, ...counts });
+    const floor = collapsed && this.side === 'left' ? foldedLeftWidth({ tabCount: counts.tabCount }) : stripFloorWidth({ collapsed, ...counts });
     this.jawataStrip.style.minWidth = floor + 'px';
     this.container.fit();
   }

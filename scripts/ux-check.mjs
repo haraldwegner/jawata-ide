@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, controlKeyEvents, diagLine } from './ux-reads.mjs';
+import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, diagLine, menuItemIn, markdownDiagLine, wizardDiagLine } from './ux-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
 import { commentsLaunchArguments, frameWithButton, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed, unfoldScreensView, openExplorer } from './comments-reads.mjs';
 import { WIZARD_COMMAND_LABEL } from './wizard-reads.mjs';
@@ -214,10 +214,15 @@ async function main() {
         explorerShown: !!document.querySelector('.lm-TabBar.theia-app-left .lm-mod-current'),
       }));
       const before = await measure();
-      const client = await page.createCDPSession();
-      for (const event of controlKeyEvents('b', 'KeyB', 66)) await client.send('Input.dispatchKeyEvent', event);
+      // A real click on the active Explorer tab folds the side bar (Lumino reacts to the pointer, not to a key event).
+      const explorerCurrent = await page.evaluate(() => !!document.querySelector('#shell-tab-explorer-view-container.lm-mod-current'));
+      if (explorerCurrent) await page.click('#shell-tab-explorer-view-container');
       await sleep(WAIT.settleMs);
       const after = await measure();
+      // The same tab again reopens the side bar for the points that follow.
+      const folded = await page.evaluate(() => !!document.querySelector('#theia-left-content-panel.theia-mod-collapsed'));
+      if (folded) await page.click('#shell-tab-explorer-view-container');
+      await sleep(WAIT.settleMs);
       return explorerReading({
         explorerShown: before.explorerShown,
         leftWidth: before.left,
@@ -279,10 +284,23 @@ async function main() {
           if (await check()) return;
           await sleep(WAIT.settleMs);
         }
+        const visible = await page.evaluate(() => document.querySelector('.quick-input-widget, #theia-dialog-shell, .dialogOverlay')?.innerText ?? '');
+        console.log(markdownDiagLine(visible));
         throw new Error(`the Open File step did not finish: ${step}`);
       };
-      await typePalette('Open File');
-      await pressKey('Enter');
+      // File is opened through the menu bar: the Lumino menu reacts to the mouse, so each item is clicked at its centre.
+      const boxesOf = (selector) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => {
+        const b = e.getBoundingClientRect();
+        return { text: (e.innerText || e.textContent || '').trim(), x: b.x, y: b.y, width: b.width, height: b.height };
+      }), selector);
+      const clickBox = (box) => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      const fileItem = menuItemIn(await boxesOf('.lm-MenuBar-item'), 'File');
+      if (fileItem === null) throw new Error('the menu bar has no File item');
+      await clickBox(fileItem);
+      await sleep(WAIT.settleMs);
+      const openItem = menuItemIn(await boxesOf('.lm-Menu-item'), 'Open File');
+      if (openItem === null) throw new Error('the File menu has no Open File item');
+      await clickBox(openItem);
       await sleep(WAIT.dialogMs);
       await waitStep(async () => {
         const modals = await readDialogs(page);
@@ -328,7 +346,32 @@ async function main() {
 
     // ux-wizard: the wizard command, then the text and the buttons of the frame that holds the wizard
     await point(results, 'ux-wizard', async () => {
-      if ((await unfoldWizardView(page, '.theia-view-container .part[id$=":jawataChat.wizard"]')) === 'click') await sleep(WAIT.settleMs);
+      const WIZARD_SELECTOR = '.theia-view-container .part[id$=":jawataChat.wizard"]';
+      // The other parts of the wizard's view fold first, so the accordion has room for the wizard part.
+      const folded = await page.evaluate((sel, header) => {
+        const wizard = document.querySelector(sel);
+        if (!wizard || !wizard.parentElement) return 0;
+        let n = 0;
+        for (const sib of [...wizard.parentElement.children]) {
+          if (sib === wizard || !sib.classList.contains('part') || sib.classList.contains('collapsed') || sib.id.endsWith(':jawataChat.wizard')) continue;
+          sib.querySelector(header)?.click();
+          n += 1;
+        }
+        return n;
+      }, WIZARD_SELECTOR, PART_HEADER_SELECTOR);
+      if (folded > 0) await sleep(WAIT.settleMs);
+      if ((await unfoldWizardView(page, WIZARD_SELECTOR)) === 'click') await sleep(WAIT.settleMs);
+      const frames = [];
+      for (const frame of page.frames()) {
+        let text;
+        try {
+          text = await frame.evaluate(() => (document.body ? document.body.innerText : ''));
+        } catch {
+          text = 'unreadable';
+        }
+        frames.push({ id: frame.name() || frame.url().slice(0, 60), text });
+      }
+      console.log(wizardDiagLine(frames));
       const until = Date.now() + WAIT.docMs;
       let frame = null;
       while (frame === null && Date.now() < until) {

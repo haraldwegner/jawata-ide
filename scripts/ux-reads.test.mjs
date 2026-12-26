@@ -21,6 +21,9 @@ import {
   uxLaunchEnvironment,
   controlKeyEvents,
   diagLine,
+  menuItemIn,
+  markdownDiagLine,
+  wizardDiagLine,
 } from './ux-reads.mjs';
 import { makeStandInPath } from './agent-path.mjs';
 
@@ -235,12 +238,7 @@ test('controlKeyEvents answers two events for Ctrl+b: keyDown then keyUp, modifi
   }
 });
 
-test('scripts/ux-check.mjs sends Ctrl+b with Input.dispatchKeyEvent from controlKeyEvents and no longer presses Control+b', () => {
-  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
-  assert.ok(text.includes('Input.dispatchKeyEvent'), 'the driver does not send Input.dispatchKeyEvent');
-  assert.ok(text.includes('controlKeyEvents('), 'the driver does not build its events with controlKeyEvents');
-  assert.equal(text.includes("pressKey('Control+b')"), false, "the driver still presses Control+b by name");
-});
+// Replaced in window2: the key event did not fold the side bar, so ux-9 folds it by a click on its Explorer tab (see the ux-9 test below).
 
 test('scripts/ux-check.mjs WAIT holds docMs and dialogMs, and the Open File path field handles the toggle and focuses the field', () => {
   const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
@@ -317,4 +315,62 @@ test('the ux-1 point of scripts/ux-check.mjs prints the DIAG line with diagLine 
   const ux1 = pointText(text, "'ux-1'", 'ux-2:');
   assert.ok(ux1.includes('diagLine('), 'the ux-1 point does not call diagLine');
   assert.ok(ux1.includes('console.log('), 'the ux-1 point does not print the line');
+});
+
+const MENU_ITEMS = [
+  { text: 'File Explorer', x: 0, y: 0, width: 10, height: 10 },
+  { text: 'Open File...', x: 0, y: 10, width: 10, height: 10 },
+  { text: 'Open Folder...', x: 0, y: 20, width: 10, height: 10 },
+];
+
+test('menuItemIn answers the item whose text starts with the given text, and null when none does', () => {
+  assert.equal(menuItemIn(MENU_ITEMS, 'Open File').text, 'Open File...');
+  assert.equal(menuItemIn(MENU_ITEMS, 'Save'), null);
+});
+
+test('markdownDiagLine starts with DIAG ux-markdown:, holds no line break and cuts the text to 200 characters', () => {
+  const line = markdownDiagLine('x'.repeat(500));
+  assert.ok(line.startsWith('DIAG ux-markdown: '), line);
+  assert.equal(line.includes('\n'), false, 'the line holds a line break');
+  assert.equal(line.slice('DIAG ux-markdown: '.length).length, 200);
+});
+
+test('wizardDiagLine prints each frame as id => text and joins them with a bar', () => {
+  assert.equal(wizardDiagLine([{ id: 'a', text: 'x' }, { id: 'b', text: 'y' }]), 'DIAG ux-wizard: a => x | b => y');
+});
+
+test('wizardDiagLine cuts a frame text to 80 characters and turns line breaks into single spaces', () => {
+  assert.equal(wizardDiagLine([{ id: 'a', text: 'x'.repeat(100) }]).slice('DIAG ux-wizard: a => '.length).length, 80);
+  assert.equal(wizardDiagLine([{ id: 'a', text: 'p\nq' }]), 'DIAG ux-wizard: a => p q');
+});
+
+test('wizardDiagLine answers no frames for an empty array', () => {
+  assert.equal(wizardDiagLine([]), 'DIAG ux-wizard: no frames');
+});
+
+test('scripts/ux-check.mjs ux-9 folds the left side bar by a click on its Explorer tab, twice (fold and reopen), with no key event', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const ux9 = pointText(text, "'ux-9'", "'ux-removed'");
+  const clicks = ux9.split("page.click('#shell-tab-explorer-view-container')").length - 1;
+  assert.ok(clicks >= 2, `the ux-9 point clicks the Explorer tab ${clicks} times, expected at least 2`);
+  assert.equal(ux9.includes('dispatchKeyEvent'), false, 'the ux-9 point still sends a key event');
+  assert.equal(ux9.includes('controlKeyEvents('), false, 'the ux-9 point still builds key events');
+});
+
+test('scripts/ux-check.mjs ux-markdown opens File through the menu bar with menuItemIn and prints markdownDiagLine, not the palette', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const markdown = pointText(text, "'ux-markdown'", "'ux-wizard'");
+  assert.ok(markdown.includes('.lm-MenuBar-item'), 'the ux-markdown point does not click the menu bar');
+  assert.ok(markdown.includes('menuItemIn('), 'the ux-markdown point does not find its menu item with menuItemIn');
+  assert.ok(markdown.includes('markdownDiagLine('), 'the ux-markdown point does not print markdownDiagLine');
+  assert.equal(markdown.includes("typePalette('Open File')"), false, 'the ux-markdown point still opens Open File from the palette');
+});
+
+test('scripts/ux-check.mjs ux-wizard prints wizardDiagLine of the page frames and keeps the wizard part selector', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const wizard = pointText(text, "'ux-wizard'", "'ux-sprint'");
+  assert.ok(wizard.includes('wizardDiagLine('), 'the ux-wizard point does not call wizardDiagLine');
+  assert.ok(wizard.includes('page.frames()'), 'the ux-wizard point does not read page.frames()');
+  assert.ok(wizard.includes('console.log('), 'the ux-wizard point does not print the line');
+  assert.ok(wizard.includes(':jawataChat.wizard'), 'the ux-wizard point lost its wizard part selector');
 });

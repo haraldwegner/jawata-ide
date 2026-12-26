@@ -128,6 +128,23 @@ export function diagLine({ start, afterExplorer }) {
   return `DIAG ux-1: ${JSON.stringify({ start, afterExplorer })}`;
 }
 
+/** The menu item whose trimmed text starts with startText (its box is kept), or null when none does. */
+export function menuItemIn(items, startText) {
+  return items.find((item) => item.text.trim().startsWith(startText)) ?? null;
+}
+
+/** One line of the Open File step's visible text, collapsed to single spaces and cut to 200 characters. */
+export function markdownDiagLine(visibleText) {
+  return `DIAG ux-markdown: ${String(visibleText).replace(/\s+/g, ' ').trim().slice(0, 200)}`;
+}
+
+/** One line of the wizard's frames: `DIAG ux-wizard: ` and each frame as `<id> => <text>` (text cut to 80 characters), joined with ` | `. */
+export function wizardDiagLine(frames) {
+  if (frames.length === 0) return 'DIAG ux-wizard: no frames';
+  const entries = frames.map(({ id, text }) => `${id} => ${String(text).replace(/\s+/g, ' ').trim().slice(0, 80)}`);
+  return `DIAG ux-wizard: ${entries.join(' | ')}`;
+}
+
 /** The two events of Ctrl+<key> for the debugging protocol's Input.dispatchKeyEvent: a keyDown then a keyUp, modifiers 2 (Control). */
 export function controlKeyEvents(key, code, windowsVirtualKeyCode) {
   const base = { modifiers: 2, key, code, windowsVirtualKeyCode };
