@@ -512,7 +512,7 @@ test('comments-check.mjs selects the folder text, picks the file row, presses Op
   const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
   const markers = [
     'page.keyboard.down(KEYS.selectAllModifier)',
-    'page.keyboard.type(folder)',
+    'page.keyboard.type(dialogFolder)',
     'the file row in the open pop-up',
     'comments-open-picked',
     'the Open button of the open pop-up',
@@ -526,6 +526,17 @@ test('comments-check.mjs selects the folder text, picks the file row, presses Op
     previous = index;
   }
   assert.ok(!text.includes('page.keyboard.type(docPath)'), 'the typed full path is still there');
+});
+
+test('comments-check.mjs names the open pop-up folder and file apart from main folder, with no destructuring of folder or name', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(!text.includes('const { folder'), 'the destructuring of folder still clashes with main folder');
+  assert.ok(!text.includes('const { name'), 'the destructuring of name is still there');
+  assert.ok(text.includes('const dialogFolder = dialogPathParts(docPath).folder;'), 'dialogFolder is not declared');
+  assert.ok(text.includes('const dialogName = dialogPathParts(docPath).name;'), 'dialogName is not declared');
+  assert.ok(text.includes('page.keyboard.type(dialogFolder)'), 'the pop-up types the wrong folder name');
+  assert.ok(text.includes('treeRowIn(await readDialogRows(page), dialogName)'), 'the pop-up row looks up the wrong name');
 });
 
 test('commentsFolderFromEnv answers null for an env with no folder or an empty one', async () => {

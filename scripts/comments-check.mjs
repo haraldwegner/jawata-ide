@@ -286,11 +286,12 @@ async function main() {
       await browser.disconnect();
       return 1;
     }
-    const { folder, name } = dialogPathParts(docPath);
+    const dialogFolder = dialogPathParts(docPath).folder;
+    const dialogName = dialogPathParts(docPath).name;
     await page.keyboard.down(KEYS.selectAllModifier);
     await page.keyboard.press(KEYS.selectAllKey);
     await page.keyboard.up(KEYS.selectAllModifier);
-    await page.keyboard.type(folder);
+    await page.keyboard.type(dialogFolder);
     await sleep(WAIT.settleMs);
     await page.keyboard.press(KEYS.confirm);
     await sleep(WAIT.dialogMs);
@@ -306,7 +307,7 @@ async function main() {
     let row = null;
     try {
       await waitFor(async () => {
-        row = treeRowIn(await readDialogRows(page), name);
+        row = treeRowIn(await readDialogRows(page), dialogName);
         return row !== null;
       }, WAIT.docMs, 'the file row in the open pop-up');
     } catch {
