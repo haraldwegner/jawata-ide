@@ -1,0 +1,19 @@
+{
+  "name": "jawata-ide-brand",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "EPL-2.0",
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@theia/core": "1.78.1",
+    "@theia/getting-started": "1.78.1"
+  },
+  "theiaExtensions": [
+    {
+      "frontend": "src/browser/brand-frontend-module"
+    }
+  ]
+}

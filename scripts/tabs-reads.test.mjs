@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MIN_BUTTON_PX, tabsVerdict } from './tabs-reads.mjs';
+
+const good = {
+    back: { width: 28, height: 28 },
+    forward: { width: 28, height: 28 },
+    before: false,
+    afterFirst: true,
+    afterSecond: false,
+};
+
+test('the minimum button size is 24 px', () => {
+    assert.equal(MIN_BUTTON_PX, 24);
+});
+
+test('both buttons at 28x28, not maximized before, maximized after the first and restored after the second give four ok lines and failed false', () => {
+    const v = tabsVerdict(good);
+    assert.deepEqual(v.lines, [
+        'READ back button: ok',
+        'READ forward button: ok',
+        'READ maximize: ok',
+        'READ restore: ok',
+    ]);
+    assert.equal(v.failed, false);
+});
+
+test('a null back button gives READ back button: FAIL not found', () => {
+    const v = tabsVerdict({ ...good, back: null });
+    assert.equal(v.lines[0], 'READ back button: FAIL not found');
+    assert.equal(v.failed, true);
+});
+
+test('a forward button of 10 x 28 gives READ forward button: FAIL size 10x28px is below 24px', () => {
+    const v = tabsVerdict({ ...good, forward: { width: 10, height: 28 } });
+    assert.equal(v.lines[1], 'READ forward button: FAIL size 10x28px is below 24px');
+    assert.equal(v.failed, true);
+});
+
+test('the first double-click that does not maximize gives READ maximize: FAIL the first double-click did not maximize', () => {
+    const v = tabsVerdict({ ...good, afterFirst: false });
+    assert.equal(v.lines[2], 'READ maximize: FAIL the first double-click did not maximize');
+    assert.equal(v.failed, true);
+});
+
+test('a second double-click that does not restore gives READ restore: FAIL the second double-click did not restore', () => {
+    const v = tabsVerdict({ ...good, afterSecond: true });
+    assert.equal(v.lines[3], 'READ restore: FAIL the second double-click did not restore');
+    assert.equal(v.failed, true);
+});
+
+test('no tab to double-click gives the two no-tab FAIL lines', () => {
+    const v = tabsVerdict({ ...good, before: null, afterFirst: null, afterSecond: null });
+    assert.equal(v.lines[2], 'READ maximize: FAIL no tab to double-click');
+    assert.equal(v.lines[3], 'READ restore: FAIL no tab to double-click');
+    assert.equal(v.failed, true);
+});
