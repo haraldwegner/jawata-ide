@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   FORBIDDEN_PALETTE_LABELS, expectedExtensionNames, controlTitle, verdict, appFailureBlock, electronLaunchArguments,
-  pageChoice, shellFailureBlock,
+  pageChoice, shellFailureBlock, readingBlock,
 } from './window-reads.mjs';
 
 // ---- Selectors, waits and key chords. Inferred from Theia's sources; settled at the first window run. ----
@@ -159,12 +159,20 @@ async function main() {
 
     try {
     const shown = await readExtensions(page);
+    for (const line of readingBlock('ext', shown, 40)) console.log(line);
     const aboutText = await readAbout(page);
+    for (const line of readingBlock('about', aboutText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0), 15)) console.log(line);
     const forbidden = [];
     for (const label of FORBIDDEN_PALETTE_LABELS) {
       forbidden.push({ label, rows: await readPaletteRows(page, label) });
     }
     const controlRows = await readPaletteRows(page, control);
+    try {
+      await page.screenshot({ path: '/tmp/28l-ide-window-home/last.png' });
+      console.log('window check: screenshot at /tmp/28l-ide-window-home/last.png');
+    } catch {
+      // a screenshot that cannot be taken must not change the verdict
+    }
 
     const result = verdict({
       extensions: { shown, expected: expectedNames },

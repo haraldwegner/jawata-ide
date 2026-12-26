@@ -100,6 +100,11 @@ export function shellFailureBlock(pages, consoleLines) {
   return block;
 }
 
+// Answers the count line "<prefix> count: <n>" and then the first max entries of the list, each as "<prefix>: <entry>".
+export function readingBlock(prefix, lines, max) {
+  return [`${prefix} count: ${lines.length}`, ...lines.slice(0, max).map((line) => `${prefix}: ${line}`)];
+}
+
 // Answers the arguments Electron is started with: the application folder first, then what `theia start` passes
 // (application-package-manager.js startElectron: [appPath, ...args], with --plugins=local-dir:plugins), then the three the window check needs.
 export function electronLaunchArguments(root, debugPort, profile) {

@@ -171,3 +171,11 @@ test('shellFailureBlock with 25 console lines gives the header, the page lines, 
     ...Array.from({ length: 20 }, (_, i) => `console: log ${6 + i}`),
   ]);
 });
+
+test('readingBlock gives the count line, then the first max entries of the list prefixed with the prefix', () => {
+  assert.deepStrictEqual(reads.readingBlock('ext', ['a', 'b', 'c'], 2), ['ext count: 3', 'ext: a', 'ext: b']);
+});
+
+test('readingBlock of an empty list gives only the count line with 0', () => {
+  assert.deepStrictEqual(reads.readingBlock('ext', [], 40), ['ext count: 0']);
+});
