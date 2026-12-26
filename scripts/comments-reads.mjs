@@ -280,46 +280,6 @@ export function noDialogLine() {
   return 'READ comments: FAIL step 7a no dialog after Open';
 }
 
-// The command and arguments of a whole-display picture: import takes the root window, scrot the path; any other tool throws.
-export function screenPictureArguments(tool, pngPath) {
-  if (tool === 'import') return { command: 'import', args: ['-window', 'root', pngPath] };
-  if (tool === 'scrot') return { command: 'scrot', args: [pngPath] };
-  throw new Error(`no screen picture tool named ${tool}`);
-}
-
-// The xdotool argument lists that drive the native open dialog like a person: Ctrl+L, the path, Enter.
-export function nativeDialogKeystrokes(path) {
-  if (typeof path !== 'string' || !path.startsWith('/')) {
-    throw new Error(`the native dialog path must be an absolute path, got ${path}`);
-  }
-  return [
-    ['key', 'ctrl+l'],
-    ['type', path],
-    ['key', 'Return'],
-  ];
-}
-
-// True when one window name holds Open, Select or Choose in any case; an empty list is false.
-export function holdsNativeDialog(names) {
-  return names.some((name) => /open|select|choose/i.test(name));
-}
-
-export function nativePictureLine(path) {
-  return `NATIVE: screen picture ${path}`;
-}
-
-export function nativeWindowLine(name) {
-  return `NATIVE: window ${name}`;
-}
-
-export function nativeDialogLine(present) {
-  return present ? 'NATIVE: dialog present' : 'NATIVE: dialog absent';
-}
-
-export function noNativeDialogLine() {
-  return 'READ comments: FAIL step 7b native dialog absent';
-}
-
 // Reads the visible open dialogs in the top page with one evaluate call.
 export async function readDialogs(page) {
   return page.evaluate((overlaySel) => {
@@ -338,17 +298,4 @@ export async function readDialogs(page) {
       };
     });
   }, DIALOG_SELECTOR);
-}
-
-// True when the text is a string that starts with DIALOGTRACE and a space; false for every other text and for a non-string.
-export function isTraceText(text) {
-  return typeof text === 'string' && text.startsWith('DIALOGTRACE ');
-}
-
-// The report lines of the trace: one page line per page text (or TRACE page: none), then one host line per non-empty host line (or TRACE host: none).
-export function traceReport(pageTexts, hostFileText) {
-  const pageLines = pageTexts.length === 0 ? ['TRACE page: none'] : pageTexts.map((t) => `TRACE page: ${t}`);
-  const hostLines = typeof hostFileText === 'string' ? hostFileText.split('\n').filter((l) => l !== '') : [];
-  if (hostLines.length === 0) return [...pageLines, 'TRACE host: none'];
-  return [...pageLines, ...hostLines.map((l) => `TRACE host: ${l}`)];
 }

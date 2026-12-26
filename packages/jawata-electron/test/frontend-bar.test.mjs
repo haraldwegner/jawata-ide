@@ -80,3 +80,24 @@ test('neither new file holds an operating-system branch word', () => {
         }
     }
 });
+
+test('the frontend module rebinds FileDialogService to DefaultFileDialogService after its ContainerModule opens', () => {
+    const rebind = moduleText.indexOf('rebind(FileDialogService).toService(DefaultFileDialogService)');
+    assert.ok(rebind >= 0, 'missing: rebind(FileDialogService).toService(DefaultFileDialogService)');
+    assert.ok(rebind > moduleText.indexOf('export default new ContainerModule'), 'the rebind must sit inside the ContainerModule');
+});
+
+test('the frontend module imports FileDialogService and DefaultFileDialogService from the Theia file-dialog-service file', () => {
+    assert.match(moduleText, /import\s*\{[^}]*\bFileDialogService\b[^}]*\}\s*from\s*'@theia\/filesystem\/lib\/browser\/file-dialog\/file-dialog-service'/);
+    assert.match(moduleText, /import\s*\{[^}]*\bDefaultFileDialogService\b[^}]*\}\s*from\s*'@theia\/filesystem\/lib\/browser\/file-dialog\/file-dialog-service'/);
+});
+
+test('the manifest lists @theia/filesystem at 1.78.1 so this module loads after Theia\'s electron file dialog module', () => {
+    const pkg = JSON.parse(readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
+    assert.equal(pkg.dependencies['@theia/filesystem'], '1.78.1', 'the dependency makes the module load after the electron file dialog module');
+});
+
+test('the frontend module holds neither THEIA_ELECTRON_DISABLE_NATIVE_ELEMENTS nor process.env', () => {
+    assert.equal(moduleText.includes('THEIA_ELECTRON_DISABLE_NATIVE_ELEMENTS'), false);
+    assert.equal(moduleText.includes('process.env'), false);
+});

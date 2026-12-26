@@ -9,8 +9,6 @@ import {
   fiveMarkDocument,
   commentsVerdict,
   commentsLaunchEnvironment,
-  isTraceText,
-  traceReport,
 } from './comments-reads.mjs';
 import { makeStandInPath } from './agent-path.mjs';
 
@@ -470,50 +468,6 @@ test('comments-check.mjs reads the dialog and writes the give-up line before the
   assert.ok(text.indexOf('noDialogLine(') < type, 'noDialogLine( is not written before the typing');
 });
 
-test('isTraceText returns true for a text that starts with DIALOGTRACE and a space', () => {
-  assert.equal(isTraceText('DIALOGTRACE page-call openDialog'), true);
-});
-
-test('isTraceText returns false for a text that does not start with DIALOGTRACE and a space', () => {
-  for (const text of [' DIALOGTRACE x', 'dialogtrace x', 'xDIALOGTRACE x', 'DIALOGTRACE', '']) {
-    assert.equal(isTraceText(text), false, JSON.stringify(text));
-  }
-});
-
-test('isTraceText returns false for a non-string', () => {
-  for (const value of [undefined, null, 42, { text: 'DIALOGTRACE x' }]) {
-    assert.equal(isTraceText(value), false);
-  }
-});
-
-test('traceReport with two page texts and a two-line host text returns the page lines then the host lines in order', () => {
-  assert.deepEqual(
-    traceReport(['DIALOGTRACE p1', 'DIALOGTRACE p2'], 'DIALOGTRACE h1\nDIALOGTRACE h2'),
-    ['TRACE page: DIALOGTRACE p1', 'TRACE page: DIALOGTRACE p2', 'TRACE host: DIALOGTRACE h1', 'TRACE host: DIALOGTRACE h2'],
-  );
-});
-
-test('traceReport with an empty pageTexts array returns TRACE page: none followed by the host lines', () => {
-  assert.deepEqual(traceReport([], 'DIALOGTRACE h1'), ['TRACE page: none', 'TRACE host: DIALOGTRACE h1']);
-});
-
-test('traceReport keeps host lines in file order and skips each empty line', () => {
-  assert.deepEqual(
-    traceReport([], 'DIALOGTRACE a\n\nDIALOGTRACE b\n'),
-    ['TRACE page: none', 'TRACE host: DIALOGTRACE a', 'TRACE host: DIALOGTRACE b'],
-  );
-});
-
-test('traceReport with an empty, null or undefined host text returns TRACE host: none after the page lines', () => {
-  for (const host of ['', null, undefined]) {
-    assert.deepEqual(traceReport(['DIALOGTRACE p1'], host), ['TRACE page: DIALOGTRACE p1', 'TRACE host: none']);
-  }
-});
-
-test('traceReport with both empty returns TRACE page: none then TRACE host: none', () => {
-  assert.deepEqual(traceReport([], ''), ['TRACE page: none', 'TRACE host: none']);
-});
-
 test('commentsFolderFromEnv answers null for an env with no folder or an empty one', async () => {
   const { commentsFolderFromEnv } = await import('./comments-reads.mjs');
   assert.equal(commentsFolderFromEnv({}), null);
@@ -582,13 +536,6 @@ test('comments-check.mjs holds no literal comments-open.png and no literal comme
   assert.equal(text.includes('comments-open-after.png'), false);
 });
 
-test('comments-check.mjs waits 15 s for the native dialog (nativeMs: 15000) and no longer 3 s (nativeMs: 3000)', async () => {
-  const { readFileSync } = await import('node:fs');
-  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
-  assert.ok(text.includes('nativeMs: 15000'));
-  assert.equal(text.includes('nativeMs: 3000'), false);
-});
-
 test('comments-check.mjs creates the folder recursively and names the README file from FOLDER_README_NAME', async () => {
   const { readFileSync } = await import('node:fs');
   const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
@@ -606,73 +553,37 @@ test('every reportFailure call in comments-check.mjs passes folderMode as its se
   assert.equal(withFolderMode.length - 1, all.length - 1);
 });
 
-test('screenPictureArguments answers import with the root window, scrot with the path, and throws naming any other tool', async () => {
-  const { screenPictureArguments } = await import('./comments-reads.mjs');
-  assert.deepEqual(screenPictureArguments('import', '/tmp/x.png'), { command: 'import', args: ['-window', 'root', '/tmp/x.png'] });
-  assert.deepEqual(screenPictureArguments('scrot', '/tmp/x.png'), { command: 'scrot', args: ['/tmp/x.png'] });
-  assert.throws(() => screenPictureArguments('maim', '/tmp/x.png'), (e) => e.message.includes('maim'));
-});
-
-test('nativeDialogKeystrokes answers the ctrl+l, type and Return lists of the path in that order, and throws for a relative path', async () => {
-  const { nativeDialogKeystrokes } = await import('./comments-reads.mjs');
-  assert.deepEqual(nativeDialogKeystrokes('/tmp/28l-ide-window-home/docs/callouts.md'), [
-    ['key', 'ctrl+l'],
-    ['type', '/tmp/28l-ide-window-home/docs/callouts.md'],
-    ['key', 'Return'],
-  ]);
-  assert.throws(() => nativeDialogKeystrokes('relative.md'), (e) => e.message.includes('relative.md'));
-});
-
-test('holdsNativeDialog answers true for a name with Open, Select or Choose in any case, false for other names and for an empty list', async () => {
-  const { holdsNativeDialog } = await import('./comments-reads.mjs');
-  assert.equal(holdsNativeDialog(['jawata-ide', 'Open File']), true);
-  assert.equal(holdsNativeDialog(['jawata-ide', 'Select Folder']), true);
-  assert.equal(holdsNativeDialog(['jawata-ide', 'choose a file']), true);
-  assert.equal(holdsNativeDialog(['jawata-ide', 'readme.txt - jawata-ide']), false);
-  assert.equal(holdsNativeDialog([]), false);
-});
-
-test('the native line builders answer the exact texts: screen picture, window, dialog present or absent, and the step 7b FAIL line', async () => {
-  const lines = await import('./comments-reads.mjs');
-  assert.equal(lines.nativePictureLine('/tmp/x.png'), 'NATIVE: screen picture /tmp/x.png');
-  assert.equal(lines.nativeWindowLine('jawata-ide'), 'NATIVE: window jawata-ide');
-  assert.equal(lines.nativeDialogLine(true), 'NATIVE: dialog present');
-  assert.equal(lines.nativeDialogLine(false), 'NATIVE: dialog absent');
-  assert.equal(lines.noNativeDialogLine(), 'READ comments: FAIL step 7b native dialog absent');
-});
-
-test('comments-check.mjs uses the native picture, keystroke, window-name and dialog functions and the comments-native-absent picture', async () => {
-  const { readFileSync } = await import('node:fs');
-  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
-  assert.ok(text.includes('screenPictureArguments('));
-  assert.ok(text.includes('nativeDialogKeystrokes('));
-  assert.ok(text.includes('holdsNativeDialog('));
-  assert.ok(text.includes('nativeDialogLine('));
-  assert.ok(text.includes('noNativeDialogLine('));
-  assert.ok(text.includes('comments-native-absent'));
-});
-
-test('comments-check.mjs reads the native dialog after the Open click and before the first page.keyboard.type(', async () => {
-  const { readFileSync } = await import('node:fs');
-  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
-  const click = text.indexOf('clickButton(screenFrame, TEXT.openButton)');
-  const native = text.indexOf('holdsNativeDialog(');
-  const typing = text.indexOf('page.keyboard.type(');
-  assert.ok(click >= 0, 'the Open click is not in the check');
-  assert.ok(native > click, 'holdsNativeDialog( does not come after the Open click');
-  assert.ok(native < typing, 'holdsNativeDialog( does not come before the first page.keyboard.type(');
-});
-
-test('comments-check.mjs runs the page-level dialog branch only under if (!nativeDriven), before the first page.keyboard.type(', async () => {
-  const { readFileSync } = await import('node:fs');
-  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
-  const guard = text.indexOf('if (!nativeDriven)');
-  assert.ok(guard >= 0, 'if (!nativeDriven) is not in the check');
-  assert.ok(guard < text.indexOf('page.keyboard.type('), 'if (!nativeDriven) does not come before the first page.keyboard.type(');
-});
-
 test('comments-check.mjs holds no THEIA_ELECTRON_DISABLE_NATIVE_ELEMENTS', async () => {
   const { readFileSync } = await import('node:fs');
   const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
   assert.equal(text.includes('THEIA_ELECTRON_DISABLE_NATIVE_ELEMENTS'), false);
+});
+
+test('comments-check.mjs holds none of the native, trace and xdotool words', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  for (const word of [
+    'nativeDriven', 'takeNativePicture', 'listWindowNames', 'xdotool', 'PICTURE_TOOL', 'nativeMs', 'DIALOG_TRACE_FILE',
+    'traceTexts', 'isTraceText', 'traceReport', 'screenPictureArguments', 'nativeDialogKeystrokes', 'holdsNativeDialog',
+    'nativePictureLine', 'nativeWindowLine', 'nativeDialogLine', 'noNativeDialogLine', 'NATIVE:', 'TRACE ',
+  ]) {
+    assert.equal(text.includes(word), false, `comments-check.mjs still holds ${word}`);
+  }
+});
+
+test('comments-reads.mjs exports none of the native line, picture, keystroke and trace functions', async () => {
+  const reads = await import('./comments-reads.mjs');
+  for (const name of [
+    'isTraceText', 'traceReport', 'screenPictureArguments', 'nativeDialogKeystrokes', 'holdsNativeDialog',
+    'nativePictureLine', 'nativeWindowLine', 'nativeDialogLine', 'noNativeDialogLine',
+  ]) {
+    assert.equal(name in reads, false, `comments-reads.mjs still exports ${name}`);
+  }
+});
+
+test('comments-check.mjs waits 15 s for the open dialog path field (WAIT.docMs) and no longer 5 s', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes("WAIT.docMs, \"the open dialog's path field\""));
+  assert.equal(text.includes("5000, \"the open dialog's path field\""), false);
 });

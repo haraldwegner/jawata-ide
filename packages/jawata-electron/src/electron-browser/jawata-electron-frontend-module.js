@@ -5,6 +5,7 @@
 import { ContainerModule, decorate, inject, injectable } from '@theia/core/shared/inversify';
 import { ElectronMenuContribution } from '@theia/core/lib/electron-browser/menu/electron-menu-contribution';
 import { ElectronMainMenuFactory } from '@theia/core/lib/electron-browser/menu/electron-main-menu-factory';
+import { DefaultFileDialogService, FileDialogService } from '@theia/filesystem/lib/browser/file-dialog/file-dialog-service';
 import { platformOf, titleBarPlan } from './title-bar-plan.js';
 
 class JawataElectronMenuContribution extends ElectronMenuContribution {
@@ -28,4 +29,8 @@ decorate(inject(ElectronMainMenuFactory), JawataElectronMenuContribution, 0);
 
 export default new ContainerModule((bind, unbind, isBound, rebind) => {
   rebind(ElectronMenuContribution).to(JawataElectronMenuContribution).inSingletonScope();
+  // Theia's electron file dialog module (node_modules/@theia/filesystem/lib/electron-browser/file-dialog/electron-file-dialog-module.js lines 20-21)
+  // rebinds FileDialogService to the operating system's own dialog. This package depends on @theia/filesystem, so this module loads after that
+  // one and the rebind below wins: open, save and folder pick use Theia's own pop-up inside the window. Menus and the title bar are not touched.
+  rebind(FileDialogService).toService(DefaultFileDialogService);
 });
