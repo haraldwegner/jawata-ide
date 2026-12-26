@@ -1,4 +1,5 @@
-// The electron main wiring of jawata-ide: Theia's ElectronMainApplication is rebound to a subclass that draws the title bar itself on every
+// The electron main wiring of jawata-ide: at start one update check is offered (JawataUpdateContribution), not awaited.
+// Theia's ElectronMainApplication is rebound to a subclass that draws the title bar itself on every
 // platform. It replaces two methods of node_modules/@theia/core/lib/electron-main/electron-main-application.js (Theia 1.78.1):
 //   getTitleBarStyle(config), lines 201-217: Theia returns 'native' on macOS (line 205); here it is titleBarStyleFor(), always 'custom';
 //   setTitleBarStyle(webContents, style), lines 220-222: Theia sets useNativeWindowFrame to its macOS test or style === 'native'; here it is
@@ -6,9 +7,13 @@
 //   getDefaultOptions(), electron-main-application.js lines 419-438: Theia's window options; here the relative window icon is resolved
 //   against the project path by withAbsoluteIcon(), and the rest of the options stay as Theia builds them.
 import { ContainerModule, decorate, injectable } from '@theia/core/shared/inversify';
-import { ElectronMainApplication } from '@theia/core/lib/electron-main/electron-main-application';
+import { ElectronMainApplication, ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
 import { titleBarStyleFor, usesNativeFrame } from './title-bar.js';
 import { withAbsoluteIcon } from './window-icon.js';
+import { offerUpdate } from './update-offer.js';
+import { UPDATE_ADDRESS } from './update-address.js';
+import { installedVersion, readVersionFile, showUpdateOffer } from './update-notifier.js';
+import { machinePlatformKey } from '../../../../update/update-check.mjs';
 
 class JawataElectronMainApplication extends ElectronMainApplication {
   getTitleBarStyle(config) {
@@ -26,6 +31,21 @@ class JawataElectronMainApplication extends ElectronMainApplication {
 }
 decorate(injectable(), JawataElectronMainApplication);
 
+// At start the one update check is offered without waiting for the network; a failure is swallowed.
+class JawataUpdateContribution {
+  onStart() {
+    offerUpdate({
+      installedVersion: installedVersion(),
+      platform: machinePlatformKey(),
+      versionFile: UPDATE_ADDRESS,
+      read: readVersionFile,
+      notify: showUpdateOffer,
+    }).catch(() => {});
+  }
+}
+decorate(injectable(), JawataUpdateContribution);
+
 export default new ContainerModule((bind, unbind, isBound, rebind) => {
   rebind(ElectronMainApplication).to(JawataElectronMainApplication).inSingletonScope();
+  bind(ElectronMainApplicationContribution).to(JawataUpdateContribution).inSingletonScope();
 });
