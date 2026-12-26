@@ -122,3 +122,9 @@ export function tabColourReading({ button }) {
 export function uxLaunchEnvironment(baseEnv, folders) {
   return launchEnvironment(baseEnv, folders);
 }
+
+/** The two events of Ctrl+<key> for the debugging protocol's Input.dispatchKeyEvent: a keyDown then a keyUp, modifiers 2 (Control). */
+export function controlKeyEvents(key, code, windowsVirtualKeyCode) {
+  const base = { modifiers: 2, key, code, windowsVirtualKeyCode };
+  return [{ type: 'keyDown', ...base }, { type: 'keyUp', ...base }];
+}

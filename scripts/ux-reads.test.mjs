@@ -19,6 +19,7 @@ import {
   headingReading,
   tabColourReading,
   uxLaunchEnvironment,
+  controlKeyEvents,
 } from './ux-reads.mjs';
 import { makeStandInPath } from './agent-path.mjs';
 
@@ -209,4 +210,68 @@ test('scripts/ux-check.mjs writes note.md and opens it through Open File, with t
   assert.ok(text.includes('acceptButtonIn'), 'the driver does not press the Open button through acceptButtonIn');
   assert.ok(text.includes('dialogClosed'), 'the driver does not wait for the pop-up to close through dialogClosed');
   assert.ok(text.indexOf('note.md') < text.indexOf('markdownReading('), 'note.md is not opened before the ux-markdown reading');
+});
+
+// The text of ux-check.mjs from the first marker to the second, for the point between two readings.
+function pointText(text, from, to) {
+  const start = text.indexOf(from);
+  assert.ok(start >= 0, `the driver has no ${from}`);
+  const end = text.indexOf(to, start);
+  assert.ok(end > start, `the driver has no ${to} after ${from}`);
+  return text.slice(start, end);
+}
+
+test('controlKeyEvents answers two events for Ctrl+b: keyDown then keyUp, modifiers 2, key b, code KeyB, virtual key 66', () => {
+  const events = controlKeyEvents('b', 'KeyB', 66);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].type, 'keyDown');
+  assert.equal(events[1].type, 'keyUp');
+  for (const event of events) {
+    assert.equal(event.modifiers, 2);
+    assert.equal(event.key, 'b');
+    assert.equal(event.code, 'KeyB');
+    assert.equal(event.windowsVirtualKeyCode, 66);
+  }
+});
+
+test('scripts/ux-check.mjs sends Ctrl+b with Input.dispatchKeyEvent from controlKeyEvents and no longer presses Control+b', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('Input.dispatchKeyEvent'), 'the driver does not send Input.dispatchKeyEvent');
+  assert.ok(text.includes('controlKeyEvents('), 'the driver does not build its events with controlKeyEvents');
+  assert.equal(text.includes("pressKey('Control+b')"), false, "the driver still presses Control+b by name");
+});
+
+test('scripts/ux-check.mjs WAIT holds docMs and dialogMs, and the Open File path field handles the toggle and focuses the field', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const waitLine = text.split('\n').find((line) => line.startsWith('const WAIT = '));
+  assert.ok(waitLine !== undefined, 'the driver has no WAIT object');
+  assert.ok(waitLine.includes('docMs'), 'WAIT has no docMs');
+  assert.ok(waitLine.includes('dialogMs'), 'WAIT has no dialogMs');
+  const markdown = pointText(text, "'ux-markdown'", "'ux-wizard'");
+  assert.ok(markdown.includes('.theia-LocationInputToggle'), 'the Open File step does not press the location toggle');
+  assert.ok(markdown.includes('page.focus('), 'the Open File step does not focus the path field');
+});
+
+test('scripts/ux-check.mjs ux-format unfolds the Screens view and reads the Format list from the frames of the Comments and Open buttons', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const format = pointText(text, "'ux-format'", "'ux-theme'");
+  assert.ok(format.includes('unfoldScreensView('), 'the ux-format point does not unfold the Screens view');
+  assert.ok(format.includes("frameWithButton(page, 'Comments')"), 'the ux-format point does not find the Comments frame');
+  assert.ok(format.includes("frameWithButton(page, 'Open…')"), 'the ux-format point does not find the Open frame');
+  assert.equal(format.includes('.dialog select option, .dialog .select-items li'), false, 'the ux-format point still reads the old selector');
+});
+
+test('scripts/ux-check.mjs ux-wizard unfolds the wizard part, finds its frame by button and does not use the palette command', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const wizard = pointText(text, "'ux-wizard'", "'ux-sprint'");
+  assert.ok(wizard.includes(':jawataChat.wizard'), 'the ux-wizard point does not name the wizard part');
+  assert.equal(wizard.includes('WIZARD_COMMAND_LABEL'), false, 'the ux-wizard point still opens the wizard through the palette command');
+});
+
+test('scripts/ux-check.mjs ux-heading unfolds the Screens view, finds its frame by the Comments button and does not read the old selector', () => {
+  const text = readFileSync(new URL('./ux-check.mjs', import.meta.url), 'utf8');
+  const heading = pointText(text, "'ux-heading'", "'ux-tabs'");
+  assert.ok(heading.includes('unfoldScreensView('), 'the ux-heading point does not unfold the Screens view');
+  assert.ok(heading.includes("frameWithButton(page, 'Comments')"), 'the ux-heading point does not find the Comments frame');
+  assert.equal(heading.includes('.screen h2, .screen h1'), false, 'the ux-heading point still reads the old selector');
 });

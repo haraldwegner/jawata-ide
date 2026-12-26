@@ -32,6 +32,23 @@ class JawataGettingStartedWidget extends GettingStartedWidget {
       React.createElement('h1', null, BRAND.welcomeLine),
     );
   }
+
+  // The version section of the welcome page: none while the version is the placeholder 0.0.0 or missing, else the line About shows.
+  renderVersion() {
+    const text = versionLine(this.applicationInfo?.version);
+    if (!text) {
+      return null;
+    }
+    return React.createElement(
+      'div',
+      { className: 'gs-section' },
+      React.createElement(
+        'div',
+        { className: 'gs-action-container' },
+        React.createElement('p', { className: 'gs-sub-header' }, text),
+      ),
+    );
+  }
 }
 decorate(injectable(), JawataGettingStartedWidget);
 

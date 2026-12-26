@@ -6,9 +6,9 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment } from './ux-reads.mjs';
+import { READ_NAMES, leftRowReading, backgroundReading, titleAboutReading, explorerReading, removedNamesReading, formatReading, themeReading, markdownReading, wizardTextReading, sprintReading, headingReading, tabColourReading, uxLaunchEnvironment, controlKeyEvents } from './ux-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
-import { commentsLaunchArguments, frameWithButton, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
+import { commentsLaunchArguments, frameWithButton, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed, unfoldScreensView } from './comments-reads.mjs';
 import { WIZARD_COMMAND_LABEL } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
@@ -19,7 +19,32 @@ const DEBUG_PORT = 9346;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, settleMs: 500, startMs: 3000 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, settleMs: 500, startMs: 3000, docMs: 15000, dialogMs: 1500 };
+
+// The wizard part of a view container, given its selector: the same method as unfoldScreensView in comments-reads.mjs.
+const PART_HEADER_SELECTOR = '.theia-view-container-part-header';
+const COLLAPSED_CLASS = 'collapsed';
+
+async function unfoldWizardView(page, partSelector) {
+  const state = await page.evaluate(
+    (sel, folded) => {
+      const part = document.querySelector(sel);
+      return { found: part !== null, collapsed: part !== null && part.classList.contains(folded) };
+    },
+    partSelector,
+    COLLAPSED_CLASS,
+  );
+  if (!state.found) return 'absent';
+  if (!state.collapsed) return 'none';
+  await page.evaluate(
+    (sel, header) => {
+      document.querySelector(sel)?.querySelector(header)?.click();
+    },
+    partSelector,
+    PART_HEADER_SELECTOR,
+  );
+  return 'click';
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -161,7 +186,9 @@ async function main() {
         explorerShown: !!document.querySelector('.lm-TabBar.theia-app-left .lm-mod-current'),
       }));
       const before = await measure();
-      await pressKey('Control+b');
+      const client = await page.createCDPSession();
+      for (const event of controlKeyEvents('b', 'KeyB', 66)) await client.send('Input.dispatchKeyEvent', event);
+      await sleep(WAIT.settleMs);
       const after = await measure();
       return explorerReading({
         explorerShown: before.explorerShown,
@@ -183,18 +210,24 @@ async function main() {
 
     // ux-format: the Open pop-up of the Comments tab, its Format list (inferred selectors)
     await point(results, 'ux-format', async () => {
-      await page.evaluate(() => {
-        const tab = [...document.querySelectorAll('button, .lm-TabBar-tab')].find((e) => e.textContent.trim() === 'Comments');
-        tab?.click();
-      });
+      if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
+      const tabFrame = await frameWithButton(page, 'Comments');
+      if (tabFrame === null) throw new Error('no frame holds the Comments button');
+      await tabFrame.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Comments')?.click());
       await sleep(WAIT.settleMs);
-      await page.evaluate(() => {
-        const open = [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Open…');
-        open?.click();
-      });
-      await sleep(WAIT.settleMs);
-      const formatItems = await page.evaluate(() => [...document.querySelectorAll('.dialog select option, .dialog .select-items li')].map((o) => o.textContent.trim()));
-      await pressKey('Escape');
+      const openFrame = await frameWithButton(page, 'Open…');
+      if (openFrame === null) throw new Error('no frame holds the Open… button');
+      await openFrame.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Open…')?.click());
+      await sleep(WAIT.dialogMs);
+      // The Format list of Theia's open dialog: the select of node_modules/@theia/filesystem/lib/browser/file-dialog/file-dialog-tree-filters-renderer.js
+      // (doRender, lines 43-49, the select at line 48) with the class theia-FileTreeFiltersList (its constant, line 20); its options are the formats.
+      const formatItems = await page.evaluate(() => [...document.querySelectorAll('select.theia-FileTreeFiltersList option')].map((o) => o.textContent.trim()));
+      const cancel = (await readDialogButtons(page)).find((b) => b.text.trim() === 'Cancel');
+      if (cancel) {
+        await page.mouse.click(cancel.x + cancel.width / 2, cancel.y + cancel.height / 2);
+      } else {
+        await pressKey('Escape');
+      }
       return formatReading({ formatItems });
     });
 
@@ -223,7 +256,20 @@ async function main() {
       await typePalette('Open File');
       await pressKey('Enter');
       await sleep(WAIT.dialogMs);
-      await waitStep(async () => dialogAction(await readDialogs(page)) === 'type', 'the Open pop-up path field');
+      await waitStep(async () => {
+        const modals = await readDialogs(page);
+        const action = dialogAction(modals);
+        if (action === 'toggle') {
+          await page.click('.theia-LocationInputToggle');
+          await sleep(WAIT.settleMs);
+          return false;
+        }
+        if (action === 'type') {
+          await page.focus(pathFieldIn(modals));
+          return true;
+        }
+        return false;
+      }, 'the Open pop-up path field');
       const dialogFolder = dialogPathParts(notePath).folder;
       const dialogName = dialogPathParts(notePath).name;
       await page.keyboard.down('Control');
@@ -254,10 +300,13 @@ async function main() {
 
     // ux-wizard: the wizard command, then the text and the buttons of the frame that holds the wizard
     await point(results, 'ux-wizard', async () => {
-      await typePalette(WIZARD_COMMAND_LABEL);
-      await pressKey('Enter');
-      await sleep(WAIT.startMs);
-      const frame = await frameWithButton(page, 'Install or update jawata');
+      if ((await unfoldWizardView(page, '.theia-view-container .part[id$=":jawataChat.wizard"]')) === 'click') await sleep(WAIT.settleMs);
+      const until = Date.now() + WAIT.docMs;
+      let frame = null;
+      while (frame === null && Date.now() < until) {
+        frame = await frameWithButton(page, 'Install or update jawata');
+        if (frame === null) await sleep(WAIT.settleMs);
+      }
       if (frame === null) return wizardTextReading({ pageText: '', buttons: [] });
       return wizardTextReading({
         pageText: await frame.evaluate(() => document.body.innerText),
@@ -271,9 +320,17 @@ async function main() {
     }));
 
     // ux-heading: the Screens heading (inferred selector)
-    await point(results, 'ux-heading', async () => headingReading({
-      heading: await page.evaluate(() => document.querySelector('.screen h2, .screen h1')?.textContent ?? ''),
-    }));
+    await point(results, 'ux-heading', async () => {
+      if ((await unfoldScreensView(page)) === 'click') await sleep(WAIT.settleMs);
+      const until = Date.now() + WAIT.docMs;
+      let frame = null;
+      while (frame === null && Date.now() < until) {
+        frame = await frameWithButton(page, 'Comments');
+        if (frame === null) await sleep(WAIT.settleMs);
+      }
+      if (frame === null) return headingReading({ heading: '' });
+      return headingReading({ heading: await frame.evaluate(() => document.querySelector('h1')?.textContent ?? '') });
+    });
 
     // ux-tabs: the Screens tab buttons' colours (inferred selector)
     await point(results, 'ux-tabs', async () => tabColourReading({

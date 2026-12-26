@@ -48,3 +48,15 @@ test('the frontend module holds no call of the extension list and holds versionL
     assert.equal(moduleText.includes('extensionsInfos'), false, 'the module still reads the extension list');
     assert.ok(moduleText.includes('versionLine'), 'the module does not show versionLine');
 });
+
+test('JawataGettingStartedWidget defines renderVersion, draws it through versionLine and does not call super.renderVersion', () => {
+  const moduleText = readFileSync(path.join(here, '..', 'src', 'browser', 'brand-frontend-module.js'), 'utf8');
+  const at = moduleText.indexOf('class JawataGettingStartedWidget');
+  assert.ok(at >= 0, 'the module has no class JawataGettingStartedWidget');
+  const body = moduleText.slice(at);
+  const renderAt = body.indexOf('renderVersion()');
+  assert.ok(renderAt >= 0, 'JawataGettingStartedWidget does not define renderVersion');
+  const renderBody = body.slice(renderAt);
+  assert.ok(renderBody.includes('versionLine('), 'renderVersion does not draw its text through versionLine');
+  assert.equal(renderBody.includes('super.renderVersion'), false, 'renderVersion calls super.renderVersion, so the version line shows for 0.0.0');
+});
