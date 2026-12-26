@@ -28,6 +28,25 @@ const EMPTY_PHRASES = [
 // The start of the screen's own placeholder text (Memory.tsx line 446 and MemoryView.svelte line 1370 show the same sentence before any action).
 const PLACEHOLDER_START = 'No action run yet';
 
+// The reading of the active tab after a click on tab `tabName`: ok when the active tab is that tab, else a FAIL line naming both.
+export function activeTabReading(tabName, active) {
+  return active === tabName
+    ? `READ screen-active-${tabName}: ok`
+    : `READ screen-active-${tabName}: FAIL the active tab is "${active}", not ${tabName}`;
+}
+
+// The diagnostic line for the active tab read before the first click: it names the tab and the active tab read.
+export function activeTabDiag(tabName, active) {
+  return `DIAG active-tab-before-click: tab ${tabName}, active tab "${active}"`;
+}
+
+// The CSS selector that finds the startupproblem screen's frame: the marker selector of the startupproblem entry of the list.
+export function startupFrameSelector(screens) {
+  const entry = screens.find((screen) => screen.name === 'startupproblem');
+  if (entry === undefined) throw new Error('no startupproblem entry in the screens list');
+  return entry.marker.selector;
+}
+
 // The texts of the built bundle that start with the placeholder. In the real bundle the sentence sits inside a single-quoted string, as
 // HTML (`Tr('<p class=\"hint\">No action run yet …</p>')`), so a text ends at the first `<`, quote or
 // backtick; its escapes (such as \u2014) are decoded with JSON.parse when present. A text that does not parse is skipped.

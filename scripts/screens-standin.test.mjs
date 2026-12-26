@@ -7,7 +7,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EDITOR_PROMPT_MARKER, answersFor, doorAnswersOf, startDoor, startEngine } from './screens-standin.mjs';
+import { EDITOR_PROMPT_MARKER, answersFor, doorAnswersOf, handoffTextOf, startDoor, startEngine } from './screens-standin.mjs';
 
 const script = fileURLToPath(new URL('./screens-standin.mjs', import.meta.url));
 const DOOR_CALLS = ['resolutionStatus', 'workflowView', 'engineVersions', 'getDashboard', 'updateSettings', 'editorUpdatePrompts'];
@@ -321,6 +321,31 @@ test('door notify writes the event name and the JSON payload to an open events s
 
 test('EDITOR_PROMPT_MARKER is the name of the file that turns the editor prompt on', () => {
   assert.equal(EDITOR_PROMPT_MARKER, 'editor-prompt.on');
+});
+
+test('answersFor names one extra memory root under the handoff folder, so the memory view is not empty', () => {
+  const roots = answersFor(answerDir).getDashboard.settings.memoryRoots;
+  assert.equal(roots.length, 1);
+  assert.ok(roots[0].startsWith(answerDir), `${roots[0]} is not under ${answerDir}`);
+  assert.ok(roots[0].includes('standin-'), `${roots[0]} does not name a stand-in root`);
+});
+
+test('handoffTextOf gives the handoff JSON with exactly folders, workspace, url, key, state and message', () => {
+  const text = handoffTextOf({ folders: ['/a'], state: 'failed', message: 'x', workspace: '', url: '', key: '' });
+  assert.deepEqual(Object.keys(JSON.parse(text)).sort(), ['folders', 'key', 'message', 'state', 'url', 'workspace']);
+});
+
+test('handoffTextOf for state failed and message x parses to state failed and message x', () => {
+  const parsed = JSON.parse(handoffTextOf({ folders: ['/a'], state: 'failed', message: 'x', workspace: '', url: '', key: '' }));
+  assert.equal(parsed.state, 'failed');
+  assert.equal(parsed.message, 'x');
+});
+
+test('screens-check.mjs starts a second app with the failed break and stops it by its own child2', () => {
+  const text = readFileSync(new URL('./screens-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.split('spawn(').length - 1 >= 2, 'the driver holds a second spawn( call');
+  assert.ok(text.includes("'failed'"), 'the driver passes the break name failed');
+  assert.ok(text.includes('stopApp(child2'), 'the driver stops child2 with stopApp');
 });
 
 test('doorAnswersOf with no flag answers the prompt list at once, through its function value', () => {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading, SCREENS_VIEW_QUERY, SCREENS_VIEW_HEADER, noPageReading, screensInReadingOrder, placeholdersFromBundle } from './screens-reads.mjs';
+import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading, SCREENS_VIEW_QUERY, SCREENS_VIEW_HEADER, noPageReading, screensInReadingOrder, placeholdersFromBundle, activeTabReading, activeTabDiag, startupFrameSelector } from './screens-reads.mjs';
 
 const SENTENCE = 'No action run yet \u2014 what the last action did appears here.';
 const REAL_BUNDLE = join(dirname(dirname(fileURLToPath(import.meta.url))), 'plugins', 'jawata-chat', 'extension', 'dist', 'screens-webview.js');
@@ -163,6 +163,44 @@ test('screensInReadingOrder keeps the 16 entries, puts editorupdateprompt last, 
     ordered.filter((screen) => screen.name !== 'editorupdateprompt').map((screen) => screen.name),
     ORDER.filter((name) => name !== 'editorupdateprompt'),
   );
+});
+
+test('activeTabReading gives the ok line when the active tab is the tab named', () => {
+  assert.equal(activeTabReading('Dashboard', 'Dashboard'), 'READ screen-active-Dashboard: ok');
+});
+
+test('activeTabReading gives the exact FAIL line when the active tab is another', () => {
+  assert.equal(activeTabReading('Dashboard', 'Workflow'), 'READ screen-active-Dashboard: FAIL the active tab is "Workflow", not Dashboard');
+});
+
+test('activeTabDiag names the tab and the active tab it reads before the first click', () => {
+  const line = activeTabDiag('Dashboard', 'Workflow');
+  assert.ok(line.startsWith('DIAG active-tab-before-click'), line);
+  assert.ok(line.includes('Dashboard') && line.includes('Workflow'), line);
+});
+
+test('screens-check.mjs reads the active tab through activeTabReading and keeps no inline FAIL text for it', () => {
+  const text = readFileSync(new URL('./screens-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('activeTabReading'), 'the driver names activeTabReading');
+  assert.equal(text.includes('the active tab is'), false, 'the driver must not carry the inline FAIL text');
+});
+
+test('startupFrameSelector gives the marker selector of the startupproblem screen', () => {
+  assert.equal(startupFrameSelector(SCREENS), '[role=alert] h1');
+});
+
+test('startupFrameSelector does not give the Screens tab bar selector', () => {
+  assert.notEqual(startupFrameSelector(SCREENS), 'nav.nav-tabs');
+});
+
+test('startupFrameSelector of a list with no startupproblem entry throws naming startupproblem', () => {
+  assert.throws(() => startupFrameSelector([]), (error) => error instanceof Error && error.message.includes('startupproblem'));
+});
+
+test('screens-check.mjs finds the startup problem frame through startupFrameSelector and not the tab-bar lookup of the second app', () => {
+  const text = readFileSync(new URL('./screens-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('startupFrameSelector('), 'the driver names startupFrameSelector');
+  assert.equal(text.includes('waitForScreensFrame(page2'), false, 'the second app must not wait for the tab bar');
 });
 
 test('screens-check.mjs reads in reading order, writes the prompt marker after its screens loop starts, and never clicks an answer', () => {

@@ -172,7 +172,7 @@ export function answersFor(handoffDir) {
     lastSeenLatestVersion: null,
     autoSeedOnDeploy: false,
     experienceStoreMode: 'memory',
-    memoryRoots: [],
+    memoryRoots: [join(handoffDir, 'standin-memory-root')],
     backupRetention: 1,
     experienceBackupDepth: null,
     experienceStoriesDir: null,
@@ -304,6 +304,11 @@ function handoffId(list) {
   return createHash('sha256').update(joined).digest('hex');
 }
 
+/** The handoff file's text: the fields studio.ts's handoffOfText reads, in the one shape the ready and the failed modes both write. */
+export function handoffTextOf({ folders, state, message, workspace, url, key }) {
+  return JSON.stringify({ folders, workspace, url, key, state, message });
+}
+
 /** Starts the door and the engine, writes the handoff files, and ends after 600 seconds. */
 async function main(argv) {
   const [handoffDir, breakName, ...rest] = argv;
@@ -311,11 +316,18 @@ async function main(argv) {
   for (let i = 0; i < rest.length; i += 1) {
     if (rest[i] === '--editor-folder' && rest[i + 1] !== undefined) folders.push(rest[i + 1]);
   }
-  if (!handoffDir || breakName !== 'none') {
-    console.error('usage: screens-standin.mjs <handoffDir> none [--editor-folder <folder> ...]');
+  if (!handoffDir || (breakName !== 'none' && breakName !== 'failed')) {
+    console.error('usage: screens-standin.mjs <handoffDir> none [--editor-folder <folder> ...] | <handoffDir> failed <message> [--editor-folder <folder> ...]');
     process.exit(2);
   }
   mkdirSync(handoffDir, { recursive: true });
+  if (breakName === 'failed') {
+    // The failed break: no door and no engine; the handoff names the failure, and the process ends after 600 seconds.
+    writeFileSync(join(handoffDir, `${handoffId(folders)}.json`), handoffTextOf({ folders, state: 'failed', message: rest[0] ?? '', workspace: '', url: '', key: '' }));
+    writeFileSync(join(handoffDir, 'stand-in.pid'), String(process.pid));
+    setTimeout(() => process.exit(0), 600000);
+    return;
+  }
   const answers = answersFor(handoffDir);
   const doorKey = randomBytes(24).toString('hex');
   const engineKey = randomBytes(24).toString('hex');
@@ -323,14 +335,7 @@ async function main(argv) {
   const door = await startDoor({ key: doorKey, answers: doorAnswersOf(answers, () => promptState.on) });
   const engine = await startEngine({ key: engineKey, answers: { knowledgeStatus: answers.knowledgeStatus, experienceVerb: answers.experienceVerb, fieldStatus: answers.fieldStatus, seatsView: answers.seatsView, brainsStatus: answers.brainsStatus, conversationBrains: answers.conversationBrains, conversationModels: answers.conversationModels } });
   writeFileSync(join(handoffDir, 'studio-door.json'), JSON.stringify({ url: door.url, key: doorKey }));
-  writeFileSync(join(handoffDir, `${handoffId(folders)}.json`), JSON.stringify({
-    folders,
-    workspace: 'standin-workspace',
-    url: engine.url,
-    key: engineKey,
-    state: 'ready',
-    message: '',
-  }));
+  writeFileSync(join(handoffDir, `${handoffId(folders)}.json`), handoffTextOf({ folders, workspace: 'standin-workspace', url: engine.url, key: engineKey, state: 'ready', message: '' }));
   writeFileSync(join(handoffDir, 'stand-in.pid'), String(process.pid));
   // The check writes EDITOR_PROMPT_MARKER when it reaches the editor prompt: then the page is told to read the prompt again.
   const promptPoll = setInterval(() => {

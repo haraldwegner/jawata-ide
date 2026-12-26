@@ -22,7 +22,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCREENS, SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY, noPageReading, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading, screensInReadingOrder, placeholdersFromBundle } from './screens-reads.mjs';
+import { SCREENS, SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY, noPageReading, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading, screensInReadingOrder, placeholdersFromBundle, activeTabReading, activeTabDiag, startupFrameSelector } from './screens-reads.mjs';
 import { EDITOR_PROMPT_MARKER } from './screens-standin.mjs';
 import { frameHolding, frameUrls, framesLine } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
@@ -315,25 +315,37 @@ async function main() {
     const labels = await frame.$$eval(TAB_SELECTOR, (buttons) => buttons.map((button) => button.textContent.trim()));
     await point(results, 'screen-tabs', () => screenTabsReading({ labels }));
 
-    // Each tab: click it, let it settle, read its frame text for the empty state and the error marker.
+    // The active tab before the first click: the page starts on its own tab, so this is a DIAG line only.
+    const readActive = () => frame.$$eval(TAB_SELECTOR, (buttons2, cls) => buttons2.find((b) => b.classList.contains(cls))?.textContent.trim() ?? '', ACTIVE_CLASS);
+    console.log(activeTabDiag(labels[0] ?? '', await readActive()));
+
+    // Each tab: click it, poll until it reads active (clicking again at each poll while it is not), read its frame text for the empty state
+    // and the error marker.
     const count = labels.length;
     for (let tabIndex = 0; tabIndex < count; tabIndex += 1) {
       const tabName = labels[tabIndex];
       const buttons = await frame.$$(TAB_SELECTOR);
       await buttons[tabIndex].click();
       await sleep(WAIT.settleMs);
-      const active = await frame.$$eval(TAB_SELECTOR, (buttons2, cls) => buttons2.find((b) => b.classList.contains(cls))?.textContent.trim() ?? '', ACTIVE_CLASS);
+      let active = await readActive();
+      const until = Date.now() + WAIT.loadMs;
+      while (active !== tabName && Date.now() < until) {
+        await sleep(WAIT.pollMs);
+        const again = await frame.$$(TAB_SELECTOR);
+        await again[tabIndex].click();
+        active = await readActive();
+      }
       const text = await frameText(frame);
-      await point(results, `screen-active-${tabName}`, () => (active === tabName
-        ? `READ screen-active-${tabName}: ok`
-        : `READ screen-active-${tabName}: FAIL the active tab is "${active}", not ${tabName}`));
+      const finalActive = await readActive();
+      await point(results, `screen-active-${tabName}`, () => activeTabReading(tabName, finalActive));
       await point(results, `screen-empty-${tabName}`, () => screenEmptyReading(tabName, text, memoryPlaceholders));
       await point(results, `screen-error-${tabName}`, () => screenErrorReading(tabName, text));
     }
 
     // Each of the 16 studio screens, in reading order: the editor-update prompt last. Its marker is written just before it is read, so
     // the stand-in offers the prompt only now; the prompt card is read and never answered.
-    for (const screen of screensInReadingOrder(SCREENS)) {
+    // The startupproblem entry is read only from the second app below, so the loop skips it.
+    for (const screen of screensInReadingOrder(SCREENS).filter((entry) => entry.name !== 'startupproblem')) {
       if (screen.name === 'editorupdateprompt') {
         writeFileSync(join(handoffDir, EDITOR_PROMPT_MARKER), '');
         const until = Date.now() + WAIT.screensMs;
@@ -347,6 +359,67 @@ async function main() {
       await page.screenshot({ path: join(SHOTS, 'screens-check.png') });
     } catch {
       // the screenshot is for the next run's reading; its failure changes nothing here
+    }
+    // (g) the startup problem: the first app is stopped; a second app starts with a stand-in that fails its handoff, and its
+    // startupproblem screen is read here. Any error of the second start is one FAIL line, never a thrown error.
+    await stopApp(child, () => ended !== null);
+    child = null;
+    stopStandIn(handoffDir);
+    handoffDir = null;
+    const folders2 = makeRunFolders('/tmp');
+    let child2 = null;
+    let ended2 = null;
+    let handoffDir2 = null;
+    let browser2 = null;
+    try {
+      handoffDir2 = join(folders2.home, 'handoff');
+      const scratch2 = join(folders2.home, 'scratch-folder');
+      mkdirSync(handoffDir2, { recursive: true });
+      mkdirSync(scratch2, { recursive: true });
+      const configDir2 = join(folders2.home, '.theia');
+      mkdirSync(configDir2, { recursive: true });
+      const settings2 = { jawataChat: { studio: { command: process.execPath, args: [STAND_IN, handoffDir2, 'failed', 'jawata-studio could not prepare a workspace (stand-in)'], handoffDir: handoffDir2 }, screens: true } };
+      writeFileSync(join(configDir2, 'settings.json'), JSON.stringify(settings2));
+      const standIn2 = makeStandInPath(folders2.home);
+      const env2 = { ...uxLaunchEnvironment(process.env, { home: folders2.home, standIn: standIn2 }), THEIA_CONFIG_DIR: configDir2 };
+      const logFd2 = openSync(APP_LOG, 'w');
+      child2 = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders2.profile, scratch2), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd2, logFd2], env: env2 });
+      closeSync(logFd2);
+      child2.on('exit', (exitCode, signal) => { ended2 = { code: exitCode, signal }; });
+      const until2 = Date.now() + WAIT.debugPortMs;
+      while (ended2 === null && !(await debugPortAnswers())) {
+        if (Date.now() > until2) throw new Error(`no debug port on ${DEBUG_URL} within ${WAIT.debugPortMs} ms`);
+        await sleep(500);
+      }
+      browser2 = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
+      const pages2 = await browser2.pages();
+      const index2 = pageChoice(pages2.map((p) => p.url()));
+      if (index2 === -1) throw new Error('could not find the window of the second app');
+      const page2 = pages2[index2];
+      await page2.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
+      await sleep(WAIT.startMs);
+      await page2.keyboard.press('F1');
+      await sleep(WAIT.settleMs);
+      await page2.keyboard.type(SCREENS_VIEW_QUERY);
+      await page2.keyboard.press('Enter');
+      // The startupproblem screen has no tab bar: its frame is found by its own marker selector, polled until the timeout.
+      const startupSelector = startupFrameSelector(SCREENS);
+      let frame2 = null;
+      const until3 = Date.now() + WAIT.screensMs;
+      while (frame2 === null && Date.now() < until3) {
+        frame2 = await frameHolding(page2, startupSelector);
+        if (frame2 === null) await sleep(WAIT.pollMs);
+      }
+      if (frame2 === null) throw new Error('no Screens frame in the second app');
+      const startup = SCREENS.find((entry) => entry.name === 'startupproblem');
+      await point(results, 'screen-startupproblem', () => readScreen(startup, page2, frame2, labels));
+    } catch (error) {
+      results.push(`READ screen-startupproblem: FAIL ${error.message}`);
+    } finally {
+      if (browser2 !== null) await browser2.disconnect();
+      if (child2 !== null) await stopApp(child2, () => ended2 !== null);
+      if (handoffDir2 !== null) stopStandIn(handoffDir2);
+      removeRunFolders(folders2);
     }
     code = results.some((line) => line.includes(': FAIL ')) ? 1 : 0;
   } catch (error) {
