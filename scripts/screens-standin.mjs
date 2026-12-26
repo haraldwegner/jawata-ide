@@ -6,7 +6,7 @@
 //           both stand-ins run; the other two are not built.
 // Keys are random per start and are never printed or logged. The process ends by itself after 600 seconds.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,15 +45,20 @@ function listen(handler) {
   });
 }
 
+/** The name of the file in the handoff folder that turns the editor-update prompt on; the check writes it, the stand-in polls for it. */
+export const EDITOR_PROMPT_MARKER = 'editor-prompt.on';
+
 /**
  * Starts a stand-in door: POST /call/<name> answers 200 with {ok: value} for a name the answers map holds and {err} for any other;
- * it answers 401 without `Authorization: Bearer <key>`. GET /events is an open stream that sends no events.
+ * it answers 401 without `Authorization: Bearer <key>`. A value that is a function is called on each request to give that answer.
+ * GET /events opens a stream; notify(eventName, payload) writes an `event:` frame with the JSON payload to every open stream.
  * @param options.key the key the door checks in the Bearer header
- * @param options.answers a map from a call name to the value that call answers
- * @returns a promise of the door's base url and a close function
+ * @param options.answers a map from a call name to the value (or the function giving the value) that call answers
+ * @returns a promise of the door's base url, a close function and notify
  */
-export function startDoor({ key, answers }) {
-  return listen(async (req, res) => {
+export async function startDoor({ key, answers }) {
+  const streams = new Set();
+  const door = await listen(async (req, res) => {
     if (!keyed(req, key)) {
       res.writeHead(401, { 'content-type': 'text/plain' });
       res.end('refused');
@@ -61,6 +66,8 @@ export function startDoor({ key, answers }) {
     }
     if (req.method === 'GET' && req.url === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      streams.add(res);
+      req.on('close', () => streams.delete(res));
       res.write(': keep-alive\n\n');
       return;
     }
@@ -70,7 +77,8 @@ export function startDoor({ key, answers }) {
       await readBody(req);
       res.writeHead(200, { 'content-type': 'application/json' });
       if (Object.prototype.hasOwnProperty.call(answers, name)) {
-        res.end(JSON.stringify({ ok: answers[name] }));
+        const answer = answers[name];
+        res.end(JSON.stringify({ ok: typeof answer === 'function' ? answer() : answer }));
       } else {
         res.end(JSON.stringify({ err: `the stand-in door has no answer for ${name}` }));
       }
@@ -79,6 +87,12 @@ export function startDoor({ key, answers }) {
     res.writeHead(404);
     res.end();
   });
+  return {
+    ...door,
+    notify(eventName, payload) {
+      for (const res of streams) res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+    },
+  };
 }
 
 /**
@@ -272,14 +286,14 @@ export function answersFor(handoffDir) {
  * no answer for a write call (answerEditorUpdate or any other) is ever given.
  * @param answers the map answersFor returns
  */
-export function doorAnswersOf(answers) {
+export function doorAnswersOf(answers, isPromptOn = () => true) {
   return {
     getDashboard: answers.getDashboard,
     updateSettings: answers.updateSettings,
     resolutionStatus: answers.resolutionStatus,
     workflowView: answers.workflowView,
     engineVersions: answers.engineVersions,
-    editorUpdatePrompts: answers.editorUpdatePrompts,
+    editorUpdatePrompts: () => (isPromptOn() ? answers.editorUpdatePrompts : []),
   };
 }
 
@@ -305,7 +319,8 @@ async function main(argv) {
   const answers = answersFor(handoffDir);
   const doorKey = randomBytes(24).toString('hex');
   const engineKey = randomBytes(24).toString('hex');
-  const door = await startDoor({ key: doorKey, answers: doorAnswersOf(answers) });
+  const promptState = { on: false };
+  const door = await startDoor({ key: doorKey, answers: doorAnswersOf(answers, () => promptState.on) });
   const engine = await startEngine({ key: engineKey, answers: { knowledgeStatus: answers.knowledgeStatus, experienceVerb: answers.experienceVerb, fieldStatus: answers.fieldStatus, seatsView: answers.seatsView, brainsStatus: answers.brainsStatus, conversationBrains: answers.conversationBrains, conversationModels: answers.conversationModels } });
   writeFileSync(join(handoffDir, 'studio-door.json'), JSON.stringify({ url: door.url, key: doorKey }));
   writeFileSync(join(handoffDir, `${handoffId(folders)}.json`), JSON.stringify({
@@ -317,7 +332,16 @@ async function main(argv) {
     message: '',
   }));
   writeFileSync(join(handoffDir, 'stand-in.pid'), String(process.pid));
+  // The check writes EDITOR_PROMPT_MARKER when it reaches the editor prompt: then the page is told to read the prompt again.
+  const promptPoll = setInterval(() => {
+    if (!promptState.on && existsSync(join(handoffDir, EDITOR_PROMPT_MARKER))) {
+      promptState.on = true;
+      door.notify('jawata://editor-prompts-changed', {});
+    }
+  }, 300);
+  promptPoll.unref();
   setTimeout(async () => {
+    clearInterval(promptPoll);
     await door.close();
     await engine.close();
     process.exit(0);

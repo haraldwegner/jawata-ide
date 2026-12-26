@@ -7,7 +7,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answersFor, doorAnswersOf, startDoor, startEngine } from './screens-standin.mjs';
+import { EDITOR_PROMPT_MARKER, answersFor, doorAnswersOf, startDoor, startEngine } from './screens-standin.mjs';
 
 const script = fileURLToPath(new URL('./screens-standin.mjs', import.meta.url));
 const DOOR_CALLS = ['resolutionStatus', 'workflowView', 'engineVersions', 'getDashboard', 'updateSettings', 'editorUpdatePrompts'];
@@ -81,6 +81,32 @@ function firstFrameAfter(streamUrl, key, trigger) {
       });
       res.on('error', () => {});
       trigger().catch((error) => finish(reject, error));
+    });
+    req.on('error', (error) => finish(reject, error));
+  });
+}
+
+/** Opens a door's event stream, runs `trigger` once the stream answers, and answers the text received once `marker` is in it. */
+function streamTextUntil(streamUrl, key, marker, trigger) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let text = '';
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.destroy();
+      fn(value);
+    };
+    const timer = setTimeout(() => finish(reject, new Error(`no "${marker}" within 5 seconds; got ${JSON.stringify(text)}`)), 5000);
+    const req = http.get(streamUrl, { headers: { authorization: `Bearer ${key}` } }, (res) => {
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        text += chunk;
+        if (text.includes(marker)) finish(resolve, text);
+      });
+      res.on('error', () => {});
+      Promise.resolve().then(trigger).catch((error) => finish(reject, error));
     });
     req.on('error', (error) => finish(reject, error));
   });
@@ -239,7 +265,7 @@ test('doorAnswersOf gives exactly the six door names, with the same editorUpdate
   const answers = answersFor(answerDir);
   const door = doorAnswersOf(answers);
   assert.deepEqual(Object.keys(door).sort(), ['editorUpdatePrompts', 'engineVersions', 'getDashboard', 'resolutionStatus', 'updateSettings', 'workflowView'].sort());
-  assert.deepEqual(door.editorUpdatePrompts, answers.editorUpdatePrompts);
+  assert.deepEqual(door.editorUpdatePrompts(), answers.editorUpdatePrompts);
   assert.deepEqual(door.engineVersions, answers.engineVersions);
 });
 
@@ -263,4 +289,41 @@ test('the started door answers editorUpdatePrompts and engineVersions with ok, a
 
 test('answersFor holds no answer named answerEditorUpdate: the stand-in never answers the question', () => {
   assert.equal(Object.prototype.hasOwnProperty.call(answersFor(answerDir), 'answerEditorUpdate'), false);
+});
+
+test('a door started with the prompt off answers editorUpdatePrompts with [] until the flag turns on, then the prompt list', async () => {
+  const key = 'door-prompt-key';
+  const answers = answersFor(answerDir);
+  let on = false;
+  const door = await startDoor({ key, answers: doorAnswersOf(answers, () => on) });
+  try {
+    const before = await request(`${door.url}/call/editorUpdatePrompts`, { method: 'POST', key, body: '[]' });
+    assert.deepEqual(JSON.parse(before.text).ok, []);
+    on = true;
+    const after = await request(`${door.url}/call/editorUpdatePrompts`, { method: 'POST', key, body: '[]' });
+    assert.deepEqual(JSON.parse(after.text).ok, answers.editorUpdatePrompts);
+  } finally {
+    await door.close();
+  }
+});
+
+test('door notify writes the event name and the JSON payload to an open events stream', async () => {
+  const key = 'door-notify-key';
+  const door = await startDoor({ key, answers: doorAnswersOf(answersFor(answerDir)) });
+  try {
+    const text = await streamTextUntil(`${door.url}/events`, key, 'data: {}', () => door.notify('jawata://editor-prompts-changed', {}));
+    assert.ok(text.includes('event: jawata://editor-prompts-changed'), text);
+    assert.ok(text.includes('data: {}'), text);
+  } finally {
+    await door.close();
+  }
+});
+
+test('EDITOR_PROMPT_MARKER is the name of the file that turns the editor prompt on', () => {
+  assert.equal(EDITOR_PROMPT_MARKER, 'editor-prompt.on');
+});
+
+test('doorAnswersOf with no flag answers the prompt list at once, through its function value', () => {
+  const answers = answersFor(answerDir);
+  assert.deepEqual(doorAnswersOf(answers).editorUpdatePrompts(), answers.editorUpdatePrompts);
 });

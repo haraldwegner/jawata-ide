@@ -22,7 +22,8 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCREENS, SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY, noPageReading, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading } from './screens-reads.mjs';
+import { SCREENS, SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY, noPageReading, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading, screensInReadingOrder } from './screens-reads.mjs';
+import { EDITOR_PROMPT_MARKER } from './screens-standin.mjs';
 import { frameHolding, frameUrls, framesLine } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -320,8 +321,14 @@ async function main() {
       await point(results, `screen-error-${tabName}`, () => screenErrorReading(tabName, text));
     }
 
-    // Each of the 16 studio screens, in the order of SCREENS.
-    for (const screen of SCREENS) {
+    // Each of the 16 studio screens, in reading order: the editor-update prompt last. Its marker is written just before it is read, so
+    // the stand-in offers the prompt only now; the prompt card is read and never answered.
+    for (const screen of screensInReadingOrder(SCREENS)) {
+      if (screen.name === 'editorupdateprompt') {
+        writeFileSync(join(handoffDir, EDITOR_PROMPT_MARKER), '');
+        const until = Date.now() + WAIT.screensMs;
+        while (Date.now() < until && (await frame.$('.editor-card')) === null) await sleep(WAIT.pollMs);
+      }
       await point(results, `screen-${screen.name}`, () => readScreen(screen, page, frame, labels));
     }
 

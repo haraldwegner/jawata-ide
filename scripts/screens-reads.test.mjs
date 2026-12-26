@@ -1,7 +1,8 @@
 // Tests the pure readers of the Screens window check on sample values; no window, no process is started.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading, SCREENS_VIEW_QUERY, SCREENS_VIEW_HEADER, noPageReading } from './screens-reads.mjs';
+import { readFileSync } from 'node:fs';
+import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading, SCREENS_VIEW_QUERY, SCREENS_VIEW_HEADER, noPageReading, screensInReadingOrder } from './screens-reads.mjs';
 
 const TABS = ['Dashboard', 'Memory', 'Reporting', 'Seats', 'Workflow', 'Comments', 'Settings', 'Help'];
 const ORDER = [
@@ -147,6 +148,28 @@ test('a found marker with a clean areaText reads ok', () => {
     screenReading('memoryview', { found: true, text: 'a clean frame with 3 rows', areaText: '12 copies listed' }),
     'READ screen-memoryview: ok',
   );
+});
+
+test('screensInReadingOrder keeps the 16 entries, puts editorupdateprompt last, and the others in their order', () => {
+  const ordered = screensInReadingOrder(SCREENS);
+  assert.equal(ordered.length, SCREENS.length);
+  assert.equal(ordered[ordered.length - 1].name, 'editorupdateprompt');
+  assert.deepEqual(
+    ordered.filter((screen) => screen.name !== 'editorupdateprompt').map((screen) => screen.name),
+    ORDER.filter((name) => name !== 'editorupdateprompt'),
+  );
+});
+
+test('screens-check.mjs reads in reading order, writes the prompt marker after its screens loop starts, and never clicks an answer', () => {
+  const text = readFileSync(new URL('./screens-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('screensInReadingOrder'), 'the driver names screensInReadingOrder');
+  assert.ok(text.includes('EDITOR_PROMPT_MARKER'), 'the driver names EDITOR_PROMPT_MARKER');
+  const write = text.indexOf('writeFileSync(join(handoffDir, EDITOR_PROMPT_MARKER)');
+  const read = text.indexOf('readScreen(screen, page, frame, labels)');
+  assert.ok(write !== -1 && read !== -1 && write > read, `marker write at ${write}, readScreen at ${read}`);
+  for (const forbidden of ['.btn-update', '.btn-decline', 'answerEditorUpdate']) {
+    assert.equal(text.includes(forbidden), false, `the driver must not name ${forbidden}`);
+  }
 });
 
 test('a long areaText is cut to 120 characters in the not-found line', () => {

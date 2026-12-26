@@ -61,6 +61,13 @@ export const SCREENS = [
   { name: 'startupproblem', file: 'StartupProblem.svelte', tab: null, marker: { selector: '[role=alert] h1', text: 'jawata-studio could not read its settings' } }, // StartupProblem.svelte:8-9
 ];
 
+// The same screens in the order they are read: the editor-update prompt is last, because it is the one screen whose marker only
+// appears once the check has turned the prompt on (the stand-in holds it back until then). The other entries keep their order.
+export function screensInReadingOrder(screens) {
+  const rest = screens.filter((screen) => screen.name !== 'editorupdateprompt');
+  return [...rest, ...screens.filter((screen) => screen.name === 'editorupdateprompt')];
+}
+
 // The text typed into the command palette to open the Screens view, and the text of the view's part header.
 export const SCREENS_VIEW_QUERY = 'Focus on Jawata Screens View';
 export const SCREENS_VIEW_HEADER = 'Jawata Screens';
