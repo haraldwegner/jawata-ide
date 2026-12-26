@@ -582,6 +582,13 @@ test('comments-check.mjs holds no literal comments-open.png and no literal comme
   assert.equal(text.includes('comments-open-after.png'), false);
 });
 
+test('comments-check.mjs waits 15 s for the native dialog (nativeMs: 15000) and no longer 3 s (nativeMs: 3000)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('nativeMs: 15000'));
+  assert.equal(text.includes('nativeMs: 3000'), false);
+});
+
 test('comments-check.mjs creates the folder recursively and names the README file from FOLDER_README_NAME', async () => {
   const { readFileSync } = await import('node:fs');
   const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');

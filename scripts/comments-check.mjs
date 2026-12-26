@@ -34,7 +34,7 @@ const WAIT = {
   dialogMs: 1500, // inferred: time for the file dialog to take the location
   settleMs: 500,
   startMs: 3000,
-  nativeMs: 3000, // the native dialog's window: time to appear after the Open button
+  nativeMs: 15000, // the native dialog's window: time to appear after the Open button (15 s, R11c)
 };
 // The whole-display picture tool found by the tool check (import; scrot is not installed here).
 const PICTURE_TOOL = 'import';
