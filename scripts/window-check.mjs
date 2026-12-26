@@ -1,19 +1,18 @@
-// Window check (A3): starts the jawata-ide window and reads the extension list, About and the command palette.
-// Judges what it read with the pure functions of window-reads.mjs. Run with node. Not run in stage 9a.
+// Window check (A3): starts the jawata-ide window with its backend at --log-level=debug, and reads the plugins Theia deployed (from its deploy log),
+// the window title and the command palette. Judges what it read with the pure functions of window-reads.mjs. Run with node. Not run in stage 9a.
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  FORBIDDEN_PALETTE_LABELS, expectedExtensionNames, controlTitle, verdict, appFailureBlock, electronLaunchArguments,
-  pageChoice, shellFailureBlock, readingBlock,
+  FORBIDDEN_PALETTE_LABELS, controlTitle, verdict, appFailureBlock, electronLaunchArguments,
+  pageChoice, shellFailureBlock, readingBlock, deployedPlugins, expectedPluginIds,
 } from './window-reads.mjs';
+import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 
 // ---- Selectors, waits and key chords. Inferred from Theia's sources; settled at the first window run. ----
 const SEL = {
   shell: '#theia-app-shell',
-  extRow: '.theia-vsx-extension, .vsx-extension-row',
-  aboutDialog: '.theia-aboutDialog',
   paletteRow: '.quick-input-list .monaco-list-row',
 };
 const KEYS = {
@@ -29,7 +28,6 @@ const WAIT = {
 };
 const DEBUG_PORT = 9341;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
-const PROFILE = '/tmp/28l-ide-window-profile';
 const APP_LOG = '/tmp/28l-ide-window-home/app.log';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -67,26 +65,6 @@ async function jsonVersionAnswers() {
   }
 }
 
-async function readExtensions(page) {
-  await page.keyboard.press(KEYS.palette);
-  await page.keyboard.type('Show Built-in Extensions');
-  await page.keyboard.press(KEYS.confirm);
-  await page.waitForSelector(SEL.extRow, { timeout: WAIT.uiMs });
-  await sleep(WAIT.uiMs / 10);
-  const texts = await page.$$eval(SEL.extRow, (els) => els.map((e) => (e.querySelector('.name') ? e.querySelector('.name').innerText : e.innerText)));
-  return texts.flatMap((t) => t.split('\n')).map((l) => l.trim()).filter((l) => l.length > 0);
-}
-
-async function readAbout(page) {
-  await page.keyboard.press(KEYS.palette);
-  await page.keyboard.type('About');
-  await page.keyboard.press(KEYS.confirm);
-  await page.waitForSelector(SEL.aboutDialog, { timeout: WAIT.uiMs });
-  const text = await page.$eval('.dialogBlock', (e) => e.innerText);
-  await page.keyboard.press(KEYS.close);
-  return text;
-}
-
 async function readPaletteRows(page, typed) {
   await page.keyboard.press(KEYS.palette);
   await page.keyboard.type(typed);
@@ -100,7 +78,8 @@ async function main() {
   const chat = readManifest('plugins/jawata-chat/extension/package.json');
   const java = readManifest('plugins/jawata-java/extension/package.json');
   const applicationName = readManifest('package.json').theia.frontend.config.applicationName;
-  const expectedNames = expectedExtensionNames([chat, java]);
+  const expectedIds = expectedPluginIds([chat, java]);
+  const pluginsRoot = join(ROOT, 'plugins');
   const control = controlTitle(java);
 
   if (!existsSync(ELECTRON)) {
@@ -115,7 +94,8 @@ async function main() {
 
   mkdirSync(dirname(APP_LOG), { recursive: true });
   const logFd = openSync(APP_LOG, 'w');
-  const child = spawn(ELECTRON, electronLaunchArguments(ROOT, DEBUG_PORT, PROFILE), { cwd: ROOT, stdio: ['ignore', logFd, logFd] });
+  const folders = makeRunFolders('/tmp');
+  const child = spawn(ELECTRON, [...electronLaunchArguments(ROOT, DEBUG_PORT, folders.profile), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env: { ...process.env, HOME: folders.home } });
   closeSync(logFd);
   let ended = null;
   child.on('exit', (code, signal) => { ended = { code, signal }; });
@@ -152,10 +132,12 @@ async function main() {
     }
 
     try {
-    const shown = await readExtensions(page);
-    for (const line of readingBlock('ext', shown, 40)) console.log(line);
-    const aboutText = await readAbout(page);
-    for (const line of readingBlock('about', aboutText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0), 15)) console.log(line);
+    const deployed = deployedPlugins(readFileSync(APP_LOG, 'utf8'));
+    for (const line of readingBlock('plugins', deployed.ids, 40)) console.log(line);
+    for (const line of readingBlock('plugin paths', deployed.paths, 40)) console.log(line);
+    console.log(`plugins batches: ${deployed.batches.join(',')}`);
+    const title = await page.title();
+    console.log(`title: ${title}`);
     const forbidden = [];
     for (const label of FORBIDDEN_PALETTE_LABELS) {
       forbidden.push({ label, rows: await readPaletteRows(page, label) });
@@ -169,8 +151,8 @@ async function main() {
     }
 
     const result = verdict({
-      extensions: { shown, expected: expectedNames },
-      about: { text: aboutText, name: applicationName },
+      plugins: { deployed, expectedIds, pluginsRoot },
+      title: { text: title, name: applicationName },
       palette: { control: { title: control, rows: controlRows }, forbidden },
     });
     for (const line of result.lines) console.log(line);
@@ -187,6 +169,13 @@ async function main() {
     }
   } finally {
     child.kill();
+    try {
+      await waitFor(async () => ended !== null, 10000, 'the app to end');
+    } catch {
+      child.kill('SIGKILL');
+      await sleep(WAIT.settleMs);
+    }
+    removeRunFolders(folders);
   }
 }
 

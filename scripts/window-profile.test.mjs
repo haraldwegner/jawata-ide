@@ -1,0 +1,55 @@
+// The window driver makes a new profile folder and a new HOME folder for every run, and removes both when the run ends.
+// These tests hold the folders' names, their emptiness, the leftover profile of an old run, and the removal.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
+
+// Runs the body with its own parent folder under the temporary folder, and removes that folder at the end.
+function withParent(body) {
+  const parent = mkdtempSync(join(tmpdir(), '28l-window-profile-test-'));
+  try {
+    body(parent);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+}
+
+test('two runs get four different empty folders directly under the parent, named by their kind', () => withParent(parent => {
+  const first = makeRunFolders(parent);
+  const second = makeRunFolders(parent);
+  const all = [first.profile, first.home, second.profile, second.home];
+  assert.equal(new Set(all).size, 4, 'two runs did not get four different folders');
+  for (const folder of all) {
+    assert.ok(existsSync(folder), `${folder} does not exist`);
+    assert.equal(readdirSync(folder).length, 0, `${folder} is not empty`);
+    assert.equal(dirname(folder), parent, `${folder} does not lie directly under the parent`);
+  }
+  assert.ok(basename(first.profile).startsWith('28l-ide-window-profile-'), 'a profile folder lacks the profile prefix');
+  assert.ok(basename(second.profile).startsWith('28l-ide-window-profile-'), 'a profile folder lacks the profile prefix');
+  assert.ok(basename(first.home).startsWith('28l-ide-window-run-home-'), 'a home folder lacks the home prefix');
+  assert.ok(basename(second.home).startsWith('28l-ide-window-run-home-'), 'a home folder lacks the home prefix');
+}));
+
+test('a leftover profile folder of an old run is not reused: its file stays and the new profile holds no Local Storage', () => withParent(parent => {
+  const leftover = join(parent, '28l-ide-window-profile');
+  mkdirSync(join(leftover, 'Local Storage', 'leveldb'), { recursive: true });
+  const file = join(leftover, 'Local Storage', 'leveldb', '000004.log');
+  writeFileSync(file, 'old search text');
+  const folders = makeRunFolders(parent);
+  assert.notEqual(folders.profile, leftover, 'the leftover profile folder was returned for the new run');
+  assert.equal(readFileSync(file, 'utf8'), 'old search text', 'the leftover file changed');
+  assert.equal(existsSync(join(folders.profile, 'Local Storage')), false, 'the new profile holds a Local Storage folder');
+}));
+
+test('removing a run removes both its folders with the files inside, and a second removal does not throw', () => withParent(parent => {
+  const folders = makeRunFolders(parent);
+  writeFileSync(join(folders.profile, 'Preferences'), '{}');
+  writeFileSync(join(folders.home, 'app.log'), 'line');
+  removeRunFolders(folders);
+  assert.equal(existsSync(folders.profile), false, 'the profile folder is still there');
+  assert.equal(existsSync(folders.home), false, 'the home folder is still there');
+  assert.doesNotThrow(() => removeRunFolders(folders), 'a second removal threw');
+}));

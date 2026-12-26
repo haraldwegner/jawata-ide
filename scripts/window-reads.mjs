@@ -1,24 +1,57 @@
-// Pure readers of the window check (A3): judge what the extension list, About and the command palette show.
+// Pure readers of the window check (A3): judge the plugins Theia deployed (from its deploy log), the window title and the command palette.
 // Holds no file, network or window access; the driver (window-check.mjs) feeds it what it read.
 
 // The palette labels that must not appear in the window (the forbidden AI entries).
 export const FORBIDDEN_PALETTE_LABELS = ['AI: Add local MCP config...', 'Show AI Settings'];
 
-// Answers the names the Extensions view must show: each manifest's displayName, or its name when there is none.
-export function expectedExtensionNames(manifests) {
-  return manifests.map((m) => m.displayName || m.name);
+// Answers the plugin ids, the plugin paths and the batch counts Theia wrote in its deploy log (the backend runs with --log-level=debug).
+export function deployedPlugins(logText) {
+  const ids = [];
+  const paths = [];
+  const batches = [];
+  for (const line of logText.split('\n')) {
+    const id = /will deploy plugin (\S+)/.exec(line);
+    if (id && !ids.includes(id[1])) ids.push(id[1]);
+    const local = line.indexOf('local path to deploy on remote instance');
+    if (local !== -1) {
+      for (const match of line.slice(local).matchAll(/\/[^\s'",\]]+/g)) paths.push(match[0]);
+    }
+    const batch = /Deploy batch of (\d+) accepted plugins/.exec(line);
+    if (batch) batches.push(Number(batch[1]));
+  }
+  return { ids, paths, batches };
 }
 
-// Answers which expected names are not equal to any shown line (trimmed, case-insensitive).
-export function missingNames(shownLines, expected) {
-  const shown = new Set(shownLines.map((l) => l.trim().toLowerCase()));
-  return expected.filter((name) => !shown.has(name.trim().toLowerCase()));
+// Answers the ids the manifests give, publisher.name in lower case.
+export function expectedPluginIds(manifests) {
+  return manifests.map((m) => `${m.publisher}.${m.name}`.toLowerCase());
 }
 
-// Answers whether the first non-empty line of the About dialog text is the given name.
-export function aboutShowsName(dialogText, name) {
-  const first = dialogText.split('\n').map((l) => l.trim()).find((l) => l.length > 0);
-  return first === name;
+// Answers the reasons the deployed plugins do not match the expected ones: an extra or missing id, a path outside the plugins root,
+// and a batch count that is missing or differs from the number of expected plugins.
+export function pluginsFailures(deployed, expectedIds, pluginsRoot) {
+  const reasons = [];
+  const want = new Set(expectedIds.map((id) => id.toLowerCase()));
+  const got = new Set(deployed.ids.map((id) => id.toLowerCase()));
+  for (const id of deployed.ids) {
+    if (!want.has(id.toLowerCase())) reasons.push(`extra plugin ${id} was deployed`);
+  }
+  for (const id of expectedIds) {
+    if (!got.has(id.toLowerCase())) reasons.push(`plugin ${id} was not deployed`);
+  }
+  for (const path of deployed.paths) {
+    if (path !== pluginsRoot && !path.startsWith(`${pluginsRoot}/`)) reasons.push(`plugin path ${path} is outside ${pluginsRoot}`);
+  }
+  if (deployed.batches.length === 0) reasons.push('no deploy batch count was logged');
+  for (const n of deployed.batches) {
+    if (n !== expectedIds.length) reasons.push(`deploy batch of ${n} plugins, expected ${expectedIds.length}`);
+  }
+  return reasons;
+}
+
+// Answers whether the window title contains the name (case-sensitive).
+export function titleShowsName(title, name) {
+  return title.includes(name);
 }
 
 // Answers the first command title of a manifest; throws when the manifest has no command.
@@ -41,19 +74,19 @@ export function verdict(reading) {
   const lines = [];
   let failed = false;
 
-  const missing = missingNames(reading.extensions.shown, reading.extensions.expected);
-  if (missing.length === 0) {
-    lines.push('READ extensions: ok');
+  const plugin = pluginsFailures(reading.plugins.deployed, reading.plugins.expectedIds, reading.plugins.pluginsRoot);
+  if (plugin.length === 0) {
+    lines.push('READ plugins: ok');
   } else {
     failed = true;
-    lines.push(`READ extensions: FAIL missing ${missing.join(', ')}`);
+    lines.push(`READ plugins: FAIL ${plugin.join('; ')}`);
   }
 
-  if (aboutShowsName(reading.about.text, reading.about.name)) {
-    lines.push('READ about: ok');
+  if (titleShowsName(reading.title.text, reading.title.name)) {
+    lines.push('READ title: ok');
   } else {
     failed = true;
-    lines.push(`READ about: FAIL ${reading.about.name} is not the first line of the About dialog`);
+    lines.push(`READ title: FAIL ${reading.title.name} is not in the window title ${reading.title.text}`);
   }
 
   const reasons = [];

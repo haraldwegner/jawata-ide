@@ -1,37 +1,27 @@
-// The pure readers of the window check (A3): what the extension list, About and the command palette show, judged against the
-// expected names. The module holds no file, network or window access; the driver (window-check.mjs) feeds it what it read.
+// The pure readers of the window check (A3): the plugins Theia deployed (from its deploy log), the window title and the command palette,
+// judged against the expected plugins. The module holds no file, network or window access; the driver (window-check.mjs) feeds it what it read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  expectedExtensionNames, missingNames, aboutShowsName, controlTitle, presentLabels, verdict, appFailureBlock,
+  controlTitle, presentLabels, verdict, appFailureBlock,
 } from './window-reads.mjs';
 import * as reads from './window-reads.mjs';
 import { readFileSync } from 'node:fs';
 
 const ok = (name) => `READ ${name}: ok`;
 
-test('expectedExtensionNames gives each manifest its displayName and falls back to its name when there is none', () => {
-  assert.deepStrictEqual(
-    expectedExtensionNames([{ name: 'jawata-chat', displayName: 'jawata chat' }, { name: 'jawata-java' }]),
-    ['jawata chat', 'jawata-java'],
-  );
-});
+// A deploy log as Theia writes it at --log-level=debug (the exact rendering is inferred; the readers are tolerant).
+const DEPLOY_LOG = [
+  'Starting the backend',
+  '2026-12-26T03:09:29.462Z plugin-ext:PluginDeployerImpl DEBUG will deploy plugin pub.one with changes {"added":true} and this plugin has been resolved by local-dir',
+  '2026-12-26T03:09:29.462Z core:Stopwatch INFO some other line',
+  '2026-12-26T03:09:29.462Z plugin-ext:PluginDeployerImpl DEBUG will deploy plugin pub.two with changes {"added":true} and this plugin has been resolved by local-dir',
+  "2026-12-26T03:09:29.462Z plugin-ext:PluginDeployerImpl DEBUG local path to deploy on remote instance [ '/app/plugins/one/extension', '/app/plugins/two/extension' ]",
+  '2026-12-26T03:09:29.462Z plugin-ext:PluginDeployerImpl DEBUG local path to deploy on remote instance ["/app/plugins/one/extension","/app/plugins/two/extension"]',
+  '2026-12-26T03:09:29.462Z core:Stopwatch INFO Deploy batch of 2 accepted plugins: 5.0 ms [0.718 s since backend process start]',
+].join('\n');
 
-test('missingNames returns an empty list when every expected name equals some shown line, trimmed and case-insensitive', () => {
-  assert.deepStrictEqual(missingNames(['  jawata Chat ', 'x'], ['jawata chat']), []);
-});
-
-test('missingNames returns exactly the absent name when an expected name is not shown', () => {
-  assert.deepStrictEqual(missingNames(['a'], ['a', 'b']), ['b']);
-});
-
-test('aboutShowsName is true when the first non-empty line of the dialog text is the name', () => {
-  assert.equal(aboutShowsName('\n  jawata-ide\nTheia\n', 'jawata-ide'), true);
-});
-
-test('aboutShowsName is false when the name is only in a later line', () => {
-  assert.equal(aboutShowsName('Theia\njawata-ide', 'jawata-ide'), false);
-});
+const ROOT = '/app/plugins';
 
 test('controlTitle returns the first command title of a manifest and throws when the manifest has no command', () => {
   const manifest = { contributes: { commands: [{ command: 'jawata-java.showLog', title: 'jawata Java: Show Log' }] } };
@@ -48,60 +38,103 @@ test('presentLabels returns the labels that equal some palette row, and none for
   assert.deepStrictEqual(presentLabels(['ai: add local mcp config...'], ['AI: Add local MCP config...']), []);
 });
 
-test('verdict fails nothing and reads ok for extensions, about and palette when every check holds', () => {
-  const reading = {
-    extensions: { shown: ['jawata chat', 'jawata Java'], expected: ['jawata chat', 'jawata Java'] },
-    about: { text: 'jawata-ide\nTheia', name: 'jawata-ide' },
-    palette: {
-      control: { title: 'jawata Java: Show Log', rows: ['jawata Java: Show Log'] },
-      forbidden: [{ label: 'Show AI Settings', rows: [] }],
-    },
-  };
-  const result = verdict(reading);
+test('deployedPlugins reads the ids, the paths and the batch counts of the deploy lines', () => {
+  const deployed = reads.deployedPlugins(DEPLOY_LOG);
+  assert.deepStrictEqual(deployed.ids, ['pub.one', 'pub.two']);
+  assert.deepStrictEqual(deployed.paths, [
+    '/app/plugins/one/extension', '/app/plugins/two/extension',
+    '/app/plugins/one/extension', '/app/plugins/two/extension',
+  ]);
+  assert.deepStrictEqual(deployed.batches, [2]);
+});
+
+test('deployedPlugins of a log with none of the deploy lines answers three empty arrays', () => {
+  assert.deepStrictEqual(reads.deployedPlugins('nothing here\nat all'), { ids: [], paths: [], batches: [] });
+});
+
+test('expectedPluginIds gives each manifest publisher.name in lower case', () => {
+  assert.deepStrictEqual(
+    reads.expectedPluginIds([{ publisher: 'Jawata', name: 'chat' }, { publisher: 'jawata', name: 'Java' }]),
+    ['jawata.chat', 'jawata.java'],
+  );
+});
+
+test('pluginsFailures answers no failure when the ids equal the expected ids, the paths lie under the root and the batch equals the count', () => {
+  const deployed = { ids: ['pub.one', 'pub.two'], paths: [`${ROOT}/one/extension`, `${ROOT}/two/extension`], batches: [2] };
+  assert.deepStrictEqual(reads.pluginsFailures(deployed, ['pub.two', 'pub.one'], ROOT), []);
+});
+
+test('pluginsFailures names an extra id, a missing id, a path outside the root, a wrong batch and a missing batch', () => {
+  const clean = { ids: ['pub.one', 'pub.two'], paths: [`${ROOT}/one`], batches: [2] };
+  const extra = reads.pluginsFailures({ ...clean, ids: ['pub.one', 'pub.two', 'pub.three'] }, ['pub.one', 'pub.two'], ROOT);
+  assert.ok(extra.some((r) => r.includes('pub.three')), extra.join('\n'));
+  const missing = reads.pluginsFailures(clean, ['pub.one', 'pub.two', 'pub.four'], ROOT);
+  assert.ok(missing.some((r) => r.includes('pub.four')), missing.join('\n'));
+  const outside = reads.pluginsFailures({ ...clean, paths: ['/app/pluginsX/a'] }, ['pub.one', 'pub.two'], ROOT);
+  assert.ok(outside.some((r) => r.includes('/app/pluginsX/a')), outside.join('\n'));
+  const wrongBatch = reads.pluginsFailures({ ...clean, batches: [3] }, ['pub.one', 'pub.two'], ROOT);
+  assert.ok(wrongBatch.length > 0, 'a batch of 3 for 2 expected plugins was not refused');
+  const noBatch = reads.pluginsFailures({ ...clean, batches: [] }, ['pub.one', 'pub.two'], ROOT);
+  assert.ok(noBatch.length > 0, 'a log with no batch count was not refused');
+});
+
+test('titleShowsName is true when the title contains the name, and false for another title or an empty one', () => {
+  assert.equal(reads.titleShowsName('jawata-ide', 'jawata-ide'), true);
+  assert.equal(reads.titleShowsName('my-folder — jawata-ide', 'jawata-ide'), true);
+  assert.equal(reads.titleShowsName('Theia', 'jawata-ide'), false);
+  assert.equal(reads.titleShowsName('', 'jawata-ide'), false);
+});
+
+// A reading in the shape the driver sends: the plugins it deployed, the window title and the command palette.
+const goodReading = () => ({
+  plugins: {
+    deployed: { ids: ['jawata.chat', 'jawata.java'], paths: [`${ROOT}/a`], batches: [2] },
+    expectedIds: ['jawata.chat', 'jawata.java'],
+    pluginsRoot: ROOT,
+  },
+  title: { text: 'jawata-ide', name: 'jawata-ide' },
+  palette: {
+    control: { title: 'jawata Java: Show Log', rows: ['jawata Java: Show Log'] },
+    forbidden: [{ label: 'Show AI Settings', rows: [] }],
+  },
+});
+
+test('verdict fails nothing and reads ok for plugins, title and palette when every check holds', () => {
+  const result = verdict(goodReading());
   assert.equal(result.failed, false);
-  assert.deepStrictEqual(result.lines, [ok('extensions'), ok('about'), ok('palette')]);
+  assert.deepStrictEqual(result.lines, [ok('plugins'), ok('title'), ok('palette')]);
 });
 
 test('verdict fails and names the label when a forbidden palette label is present', () => {
-  const reading = {
-    extensions: { shown: ['jawata chat'], expected: ['jawata chat'] },
-    about: { text: 'jawata-ide', name: 'jawata-ide' },
-    palette: {
-      control: { title: 'jawata Java: Show Log', rows: ['jawata Java: Show Log'] },
-      forbidden: [{ label: 'Show AI Settings', rows: ['Show AI Settings'] }],
-    },
-  };
+  const reading = goodReading();
+  reading.palette.forbidden = [{ label: 'Show AI Settings', rows: ['Show AI Settings'] }];
   const result = verdict(reading);
   assert.equal(result.failed, true);
   assert.ok(result.lines.some((l) => l.startsWith('READ palette: FAIL') && l.includes('Show AI Settings')), result.lines.join('\n'));
 });
 
 test('verdict fails with READ palette: FAIL control when the control title is not found, though no forbidden label is present', () => {
-  const reading = {
-    extensions: { shown: ['jawata chat'], expected: ['jawata chat'] },
-    about: { text: 'jawata-ide', name: 'jawata-ide' },
-    palette: {
-      control: { title: 'jawata Java: Show Log', rows: [] },
-      forbidden: [{ label: 'Show AI Settings', rows: [] }],
-    },
-  };
+  const reading = goodReading();
+  reading.palette.control = { title: 'jawata Java: Show Log', rows: [] };
   const result = verdict(reading);
   assert.equal(result.failed, true);
   assert.ok(result.lines.some((l) => l.startsWith('READ palette: FAIL control')), result.lines.join('\n'));
 });
 
-test('verdict fails with READ extensions: FAIL naming the missing name when an expected extension is not shown', () => {
-  const reading = {
-    extensions: { shown: ['jawata chat'], expected: ['jawata chat', 'jawata Java'] },
-    about: { text: 'jawata-ide', name: 'jawata-ide' },
-    palette: {
-      control: { title: 'jawata Java: Show Log', rows: ['jawata Java: Show Log'] },
-      forbidden: [{ label: 'Show AI Settings', rows: [] }],
-    },
-  };
+test('verdict fails with READ plugins: FAIL naming the missing id when an expected plugin is not deployed', () => {
+  const reading = goodReading();
+  reading.plugins.deployed = { ids: ['jawata.chat'], paths: [`${ROOT}/a`], batches: [1] };
   const result = verdict(reading);
   assert.equal(result.failed, true);
-  assert.ok(result.lines.some((l) => l.startsWith('READ extensions: FAIL') && l.includes('jawata Java')), result.lines.join('\n'));
+  assert.ok(result.lines.some((l) => l.startsWith('READ plugins: FAIL') && l.includes('jawata.java')), result.lines.join('\n'));
+});
+
+test('verdict fails with READ title: FAIL when the window title does not contain the name', () => {
+  const reading = goodReading();
+  reading.title = { text: 'Theia', name: 'jawata-ide' };
+  const result = verdict(reading);
+  assert.equal(result.failed, true);
+  assert.ok(result.lines.some((l) => l.startsWith('READ title: FAIL')), result.lines.join('\n'));
 });
 
 test('appFailureBlock gives the last 40 log lines after the exit code status, prefixed app: , for a 100-line log', () => {
