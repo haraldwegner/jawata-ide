@@ -32,3 +32,11 @@ export function brandVerdict(readings) {
 
     return { lines, failed: lines.some(line => line.includes(': FAIL')) };
 }
+
+// The text a person sees under a node: a hidden node and everything under it is left out, the text pieces are trimmed and joined by one space.
+export function visibleText(node) {
+    if (node === null || node === undefined || node.hidden) return '';
+    const own = typeof node.text === 'string' ? [node.text] : [];
+    const pieces = [...own, ...(node.children ?? []).map(child => visibleText(child))];
+    return pieces.map(piece => piece.trim()).filter(piece => piece.length > 0).join(' ');
+}

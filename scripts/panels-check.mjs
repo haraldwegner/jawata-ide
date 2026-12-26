@@ -1,12 +1,13 @@
-// Panels check: starts the jawata-ide window, reads the corner radius and the inset (margin) of the editor, side-bar and panel areas
-// in the page with getComputedStyle, and judges the reading with panelsVerdict of panels-reads.mjs. Run with node. The window run belongs to the test staff.
+// Panels check: starts the jawata-ide window, reads in the page for the editor, side-bar and panel areas the corner radius, whether the element clips
+// its content, and its rectangle (getComputedStyle and getBoundingClientRect). The visible gap between the areas is measured on the node side with
+// areaGaps of panels-reads.mjs, and the reading is judged with panelsVerdict of the same file. Run with node. The window run belongs to the test staff.
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appFailureBlock, electronLaunchArguments, pageChoice, shellFailureBlock } from './window-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
-import { panelsVerdict } from './panels-reads.mjs';
+import { areaGaps, panelsVerdict } from './panels-reads.mjs';
 import { AREAS } from '../packages/jawata-panels/src/browser/panels-style.js';
 
 const SEL = {
@@ -56,10 +57,11 @@ async function jsonVersionAnswers() {
   }
 }
 
-// Runs in the page: for each area, the smallest corner radius and the smallest margin of its element in pixels, or null when the element is not found.
-// A computed style exists for a hidden element too, so a hidden area is still read.
+// Runs in the page: for each area, the smallest corner radius, whether the element clips its content, and its rectangle, or null when the
+// element is not found. A computed style exists for a hidden element too, so a hidden area is still read.
 function readPanels(areas) {
   const px = (value) => parseFloat(value);
+  const CLIPPING = ['hidden', 'clip', 'auto', 'scroll'];
   return Object.fromEntries(areas.map(({ name, selector }) => {
     const element = document.querySelector(selector);
     if (element === null) return [name, null];
@@ -70,14 +72,14 @@ function readPanels(areas) {
       px(style.borderBottomRightRadius),
       px(style.borderBottomLeftRadius),
     );
-    const inset = Math.min(
-      px(style.marginTop),
-      px(style.marginRight),
-      px(style.marginBottom),
-      px(style.marginLeft),
-    );
-    return [name, { radius, inset }];
+    const clips = CLIPPING.includes(style.overflowX) && CLIPPING.includes(style.overflowY);
+    const box = element.getBoundingClientRect();
+    return [name, { radius, clips, rect: { left: box.left, top: box.top, right: box.right, bottom: box.bottom } }];
   }));
+}
+
+function describeRect(rect) {
+  return rect === null ? 'none' : `${rect.left},${rect.top},${rect.right},${rect.bottom}`;
 }
 
 async function main() {
@@ -123,7 +125,20 @@ async function main() {
       await page.setViewport(VIEWPORT);
       await sleep(WAIT.layoutMs);
       const readings = await page.evaluate(readPanels, AREAS);
-      const result = panelsVerdict(readings);
+      const gaps = areaGaps(Object.fromEntries(AREAS.map(({ name }) => [name, readings[name] ? readings[name].rect : null])));
+      const judged = Object.fromEntries(AREAS.map(({ name }) => [
+        name,
+        readings[name] ? { radius: readings[name].radius, clips: readings[name].clips, gap: gaps[name] } : null,
+      ]));
+      for (const { name } of AREAS) {
+        const reading = readings[name];
+        const rect = reading ? describeRect(reading.rect) : 'none';
+        const radius = reading ? reading.radius : 'none';
+        const clips = reading ? reading.clips : 'none';
+        const gap = gaps[name] === null ? 'none' : gaps[name];
+        console.log(`panels check: ${name} rect ${rect} radius ${radius} clips ${clips} gap ${gap}`);
+      }
+      const result = panelsVerdict(judged);
       for (const line of result.lines) console.log(line);
       try {
         await page.screenshot({ path: SHOT });

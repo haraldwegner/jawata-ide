@@ -125,10 +125,10 @@ async function main() {
       let afterFirst = null;
       let afterSecond = null;
       if (hasTab) {
-        await page.click(SEL.tab, { clickCount: 2 });
+        await page.click(SEL.tab, { count: 2 });
         await sleep(WAIT.tabMs);
         afterFirst = await page.evaluate(readMaximized, SEL.area);
-        await page.click(SEL.tab, { clickCount: 2 });
+        await page.click(SEL.tab, { count: 2 });
         await sleep(WAIT.tabMs);
         afterSecond = await page.evaluate(readMaximized, SEL.area);
       }

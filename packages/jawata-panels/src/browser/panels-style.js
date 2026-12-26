@@ -1,21 +1,28 @@
-// The rounded and inset panels: the four areas Lumino lays out by element id in Theia 1.78.1
-// (theia-dock-panel.js lines 24-25, side-panel-handler.js line 137). Plain ES module, no Theia import.
+// The rounded panels: the four areas Lumino lays out by element id in Theia 1.78.1. The side bars are read as their containers
+// (side-panel-handler.js lines 273-274: icon bar plus dock in one box). The gap between the areas is the spacing of the split panels, set by
+// panels-layout.js, not a margin: Lumino positions each area absolutely and keeps its size, so a margin would move the box and leave the areas touching.
+// The outer inset is the padding of the left-right split panel. Plain ES module, no Theia import.
 export const AREAS = [
   { name: 'editor', selector: '#theia-main-content-panel' },
-  { name: 'left side bar', selector: '#theia-left-side-panel' },
-  { name: 'right side bar', selector: '#theia-right-side-panel' },
+  { name: 'left side bar', selector: '#theia-left-content-panel' },
+  { name: 'right side bar', selector: '#theia-right-content-panel' },
   { name: 'bottom panel', selector: '#theia-bottom-content-panel' },
 ];
 
 export const RADIUS_PX = 8;
-export const INSET_PX = 4;
+export const GAP_PX = 8;
 
 const SELECTORS = AREAS.map(area => area.selector).join(',\n');
 
-export const PANELS_CSS = `${SELECTORS} {
-  border-radius: ${RADIUS_PX}px;
-  margin: ${INSET_PX}px;
+export const PANELS_CSS = `#theia-app-shell {
+  background: var(--theia-titleBar-activeBackground, #3c3c3c);
+}
+#theia-left-right-split-panel {
+  padding: ${GAP_PX}px;
   box-sizing: border-box;
+}
+${SELECTORS} {
+  border-radius: ${RADIUS_PX}px;
   overflow: hidden;
 }
 `;

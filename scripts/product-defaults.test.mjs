@@ -18,6 +18,10 @@ test('workbench.tab.maximize is the boolean true', () => {
     assert.equal(prefs['workbench.tab.maximize'], true);
 });
 
+test('toolbar.showToolbar is the boolean true', () => {
+    assert.equal(prefs['toolbar.showToolbar'], true);
+});
+
 test('jawataChat.screens is the boolean true', () => {
     assert.equal(prefs['jawataChat.screens'], true);
 });
@@ -38,5 +42,10 @@ test('files.enableTrash and security.workspace.trust.enabled are unchanged', () 
 test('the root dependencies hold jawata-ide-panels and jawata-ide-brand at 0.0.0, and no @jawata/ text', () => {
     assert.equal(deps['jawata-ide-panels'], '0.0.0');
     assert.equal(deps['jawata-ide-brand'], '0.0.0');
+    assert.equal(rootText.includes('@jawata/'), false);
+});
+
+test('the root dependencies hold jawata-ide-electron at 0.0.0, and the root text still holds no @jawata/', () => {
+    assert.equal(deps['jawata-ide-electron'], '0.0.0');
     assert.equal(rootText.includes('@jawata/'), false);
 });

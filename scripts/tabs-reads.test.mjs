@@ -1,6 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MIN_BUTTON_PX, tabsVerdict } from './tabs-reads.mjs';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+test('tabs-check.mjs double-clicks with { count: 2 } exactly twice and never with clickCount', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const text = readFileSync(path.join(here, 'tabs-check.mjs'), 'utf8');
+    assert.equal(text.split('{ count: 2 }').length - 1, 2);
+    assert.equal(text.includes('clickCount'), false);
+});
 
 const good = {
     back: { width: 28, height: 28 },
