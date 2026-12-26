@@ -8,6 +8,13 @@ export const AGENT_PROGRAMS = ['cursor-agent', 'claude', 'claude-agent-acp', 'ag
 const MARKER = '# jawata stand-in agent program';
 const STAND_IN_TEXT = `#!/bin/sh\n${MARKER}\nexit 0\n`;
 
+export const SYSTEM_DIRS = ['/usr/bin', '/bin'];
+
+// Stub: the search path text (stand-in folder, then the system folders, nothing else). Not built yet.
+export function searchPath(standIn, systemDirs = SYSTEM_DIRS) {
+  return [standIn, ...systemDirs].join(':');
+}
+
 // Makes <parent>/standin-bin with one executable stand-in file per agent program name; answers the folder's path.
 export function makeStandInPath(parent) {
   const dir = join(parent, 'standin-bin');
@@ -45,8 +52,10 @@ export function assertNoRealAgent(pathText, standIn) {
   }
 }
 
-// Answers a copy of baseEnv with HOME at folders.home and PATH at exactly folders.standIn, after the guard passes.
+// Answers a copy of baseEnv with HOME at folders.home and PATH at the search path (stand-in folder, then the system folders), after the guard scans every folder of it.
 export function launchEnvironment(baseEnv, folders) {
-  assertNoRealAgent(folders.standIn, folders.standIn);
-  return { ...baseEnv, HOME: folders.home, PATH: folders.standIn };
+  const systemDirs = folders.systemDirs ?? SYSTEM_DIRS;
+  const path = searchPath(folders.standIn, systemDirs);
+  assertNoRealAgent(path, folders.standIn);
+  return { ...baseEnv, HOME: folders.home, PATH: path };
 }

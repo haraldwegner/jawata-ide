@@ -8,7 +8,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { electronLaunchArguments, appFailureBlock } from './window-reads.mjs';
 import {
-  downloadScreenshotPath, standInVersion, contentTypeOf, downloadVerdict, downloadLaunchEnvironment,
+  downloadScreenshotPath, standInVersion, contentTypeOf, downloadVerdict, downloadLaunchEnvironment, openDownloadPage,
 } from './download-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { makeStandInPath } from './agent-path.mjs';
@@ -127,10 +127,9 @@ async function main() {
     }
 
     const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL });
-    // inferred; settled at the first window run: the app opens a new page of its own at the given address
-    const page = await browser.newPage();
+    // Electron's debugging port does not support the new-page call (Target.createTarget: Not supported): the app's own page goes to the local address
+    const page = await openDownloadPage(browser, `${pageOrigin}/download.html`);
     try {
-      await page.goto(`${pageOrigin}/download.html`);
       // inferred; settled at the first window run: the list is filled by the module script, or its box text changes
       const first = await page.$eval(SEL.box, (el) => el.innerText).catch(() => '');
       await page.waitForFunction(

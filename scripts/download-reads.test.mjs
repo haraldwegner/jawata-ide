@@ -109,16 +109,78 @@ test('downloadLaunchEnvironment throws naming the path when the stand-in folder 
   }
 });
 
-test('downloadLaunchEnvironment with the folder of makeStandInPath answers PATH equal to that folder alone and HOME equal to folders.home', () => {
+test('downloadLaunchEnvironment with the folder of makeStandInPath answers PATH equal to that folder then the given system folder and HOME equal to folders.home', () => {
   const root = mkdtempSync('/tmp/dl-ok-');
   try {
     const home = join(root, 'home');
     mkdirSync(home, { recursive: true });
     const standIn = makeStandInPath(root);
-    const env = downloadLaunchEnvironment({ PATH: '/usr/bin' }, { home, standIn });
-    assert.equal(env.PATH, standIn);
+    const system = mkdtempSync(join(root, 'system-'));
+    const env = downloadLaunchEnvironment({ PATH: '/usr/bin' }, { home, standIn, systemDirs: [system] });
+    assert.equal(env.PATH, `${standIn}:${system}`);
     assert.equal(env.HOME, home);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// openDownloadPage: the app's own page is navigated; browser.newPage is never called (Electron's debugging port refuses it).
+// The export is loaded by a dynamic import inside each test, so the tests above keep running while it is missing.
+function stubPage(url, calls) {
+  return {
+    url: () => url,
+    goto: async (target) => { calls.push(target); },
+  };
+}
+
+test('openDownloadPage answers the app page, goto is called once with the url and newPage is never called', async () => {
+  const { openDownloadPage } = await import('./download-reads.mjs');
+  const gotos = [];
+  let newPageCalled = false;
+  const page = stubPage('http://127.0.0.1:9344/', gotos);
+  const browser = {
+    newPage: async () => { newPageCalled = true; throw new Error('Not supported'); },
+    pages: async () => [page],
+  };
+  const chosen = await openDownloadPage(browser, 'http://127.0.0.1:5/download.html');
+  assert.equal(chosen, page);
+  assert.deepEqual(gotos, ['http://127.0.0.1:5/download.html']);
+  assert.equal(newPageCalled, false);
+});
+
+test('openDownloadPage with only pages pageChoice refuses throws no page of the app to navigate to and calls no goto', async () => {
+  const { openDownloadPage } = await import('./download-reads.mjs');
+  const gotos = [];
+  const browser = {
+    newPage: async () => { throw new Error('Not supported'); },
+    pages: async () => [stubPage('https://example.com/', gotos)],
+  };
+  await assert.rejects(
+    () => openDownloadPage(browser, 'http://127.0.0.1:5/download.html'),
+    (err) => err.message === 'no page of the app to navigate to',
+  );
+  assert.deepEqual(gotos, []);
+});
+
+test('openDownloadPage with two pages where pageChoice picks the second calls goto on the second only', async () => {
+  const { openDownloadPage } = await import('./download-reads.mjs');
+  const firstGotos = [];
+  const secondGotos = [];
+  const second = stubPage('file:///tmp/app/index.html', secondGotos);
+  const browser = {
+    newPage: async () => { throw new Error('Not supported'); },
+    pages: async () => [stubPage('https://example.com/', firstGotos), second],
+  };
+  const chosen = await openDownloadPage(browser, 'http://127.0.0.1:5/download.html');
+  assert.equal(chosen, second);
+  assert.deepEqual(firstGotos, []);
+  assert.deepEqual(secondGotos, ['http://127.0.0.1:5/download.html']);
+});
+
+test('the driver download-page-check.mjs uses openDownloadPage and does not call browser.newPage', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const driver = readFileSync(fileURLToPath(new URL('./download-page-check.mjs', import.meta.url)), 'utf8');
+  assert.ok(driver.includes('openDownloadPage('), 'driver does not call openDownloadPage(');
+  assert.ok(!driver.includes('browser.newPage'), 'driver still calls browser.newPage');
 });

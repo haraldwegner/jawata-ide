@@ -52,3 +52,58 @@ function judgePart(name, part) {
 export function wizardLaunchEnvironment(baseEnv, folders) {
   return launchEnvironment(baseEnv, folders);
 }
+
+// The selector of a wizard section (Wizard.tsx: each part is section.screen-fold).
+export const WIZARD_SECTION = 'section.screen-fold';
+
+// Answers the frames of the page in walk order, each once: page.frames() first, then the frame behind every iframe
+// handle (contentFrame, skipped when it answers null), then the child frames of each frame in turn.
+export async function framesOf(page) {
+  const queue = [...page.frames()];
+  for (const handle of await page.$$('iframe')) {
+    const frame = await handle.contentFrame();
+    if (frame) queue.push(frame);
+  }
+  const seen = new Set();
+  const order = [];
+  while (queue.length > 0) {
+    const frame = queue.shift();
+    if (seen.has(frame)) continue;
+    seen.add(frame);
+    order.push(frame);
+    queue.push(...frame.childFrames());
+  }
+  return order;
+}
+
+// Answers true when the frame holds an element of the selector; a frame whose $ throws (detached) holds nothing.
+async function frameHolds(frame, selector) {
+  try {
+    return Boolean(await frame.$(selector));
+  } catch {
+    return false;
+  }
+}
+
+// Answers the first frame of the walk that holds an element of the selector, or null.
+export async function frameHolding(page, selector) {
+  for (const frame of await framesOf(page)) {
+    if (await frameHolds(frame, selector)) return frame;
+  }
+  return null;
+}
+
+// Answers the first frame that holds a wizard section, or null.
+export async function wizardFrame(page) {
+  return frameHolding(page, WIZARD_SECTION);
+}
+
+// Answers the url of every frame the walk sees, in walk order, each once.
+export async function frameUrls(page) {
+  return (await framesOf(page)).map((frame) => frame.url());
+}
+
+// Answers the one line that names the frames: FRAMES: <url> <url> ..., or FRAMES: (none) for an empty list.
+export function framesLine(urls) {
+  return urls.length === 0 ? 'FRAMES: (none)' : `FRAMES: ${urls.join(' ')}`;
+}

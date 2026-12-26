@@ -6,7 +6,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { electronLaunchArguments, appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath } from './comments-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton } from './comments-reads.mjs';
+import { frameHolding, frameUrls, framesLine } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
 
@@ -68,14 +69,6 @@ async function jsonVersionAnswers() {
   } catch {
     return false;
   }
-}
-
-// Answers the first frame of the page that holds the selector, or null. The webviews are read frame by frame.
-async function findFrame(page, selector) {
-  for (const frame of page.frames()) {
-    if (await frame.$(selector)) return frame;
-  }
-  return null;
 }
 
 // Clicks the first button of the frame whose text is the given text; answers whether one was found.
@@ -172,13 +165,13 @@ async function main() {
     await sleep(WAIT.startMs);
 
     // (2) the Comments screen: the tab that shows it (inferred)
-    let tabFrame = null;
     try {
       await waitFor(async () => {
-        tabFrame = await findFrame(page, 'button');
+        const tabFrame = await frameWithButton(page, TEXT.tab);
         return tabFrame !== null && (await clickButton(tabFrame, TEXT.tab));
       }, WAIT.docMs, `the ${TEXT.tab} tab`);
     } catch {
+      console.log(framesLine(await frameUrls(page)));
       console.log('READ comments: FAIL could not reach the Comments screen');
       await browser.disconnect();
       return 1;
@@ -186,7 +179,7 @@ async function main() {
     await sleep(WAIT.settleMs);
 
     // (3) the open dialog: its button, then the path typed into the dialog's location (inferred)
-    const screenFrame = await findFrame(page, 'button');
+    const screenFrame = await frameWithButton(page, TEXT.openButton);
     if (!screenFrame || !(await clickButton(screenFrame, TEXT.openButton))) {
       console.log('READ comments: FAIL could not press the Open button');
       await browser.disconnect();
@@ -201,7 +194,7 @@ async function main() {
     let docFrame = null;
     try {
       await waitFor(async () => {
-        docFrame = await findFrame(page, SEL.docBody);
+        docFrame = await frameHolding(page, SEL.docBody);
         return docFrame !== null;
       }, WAIT.docMs, SEL.docBody);
     } catch {

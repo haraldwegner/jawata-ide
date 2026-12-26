@@ -1,6 +1,7 @@
 // The download page reader: judges the download list of the jawata-ide download page as read from its page.
 // Reads nothing itself; it judges the rows the driver read against the stand-in version, and wraps the launch environment of agent-path.mjs.
 import { launchEnvironment } from './agent-path.mjs';
+import { pageChoice } from './window-reads.mjs';
 
 const CONTENT_TYPES = {
   html: 'text/html; charset=utf-8',
@@ -75,4 +76,17 @@ function fail(what) {
 // The launch environment of the download check: launchEnvironment of agent-path.mjs, unchanged.
 export function downloadLaunchEnvironment(baseEnv, folders) {
   return launchEnvironment(baseEnv, folders);
+}
+
+// Navigates the app's own page to the url: the page pageChoice picks, through goto. browser.newPage is never called
+// (Electron's debugging port refuses it). Answers the page; throws when the app has no page to navigate.
+export async function openDownloadPage(browser, url) {
+  const pages = await browser.pages();
+  const index = pageChoice(pages.map((p) => p.url()));
+  if (index === -1) {
+    throw new Error('no page of the app to navigate to');
+  }
+  const page = pages[index];
+  await page.goto(url);
+  return page;
 }

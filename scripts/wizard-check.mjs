@@ -8,7 +8,7 @@ import {
   appFailureBlock, electronLaunchArguments, pageChoice, shellFailureBlock,
 } from './window-reads.mjs';
 import {
-  WIZARD_COMMAND_LABEL, wizardScreenshotPath, wizardVerdict, wizardLaunchEnvironment,
+  WIZARD_COMMAND_LABEL, wizardScreenshotPath, wizardVerdict, wizardLaunchEnvironment, wizardFrame, frameUrls, framesLine,
 } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { makeStandInPath } from './agent-path.mjs';
@@ -66,14 +66,6 @@ async function jsonVersionAnswers() {
   } catch {
     return false;
   }
-}
-
-// Answers the first frame of the page that holds a wizard section, or null when no frame holds one.
-async function wizardFrame(page) {
-  for (const frame of page.frames()) {
-    if (await frame.$(SEL.wizardSection)) return frame;
-  }
-  return null;
 }
 
 // Reads every wizard section of a frame as {heading, error, bodyText}, in page order.
@@ -147,11 +139,17 @@ async function main() {
       await page.keyboard.type(WIZARD_COMMAND_LABEL);
       await sleep(1000);
       await page.keyboard.press(KEYS.confirm);
-      await waitFor(async () => (await wizardFrame(page)) !== null, WAIT.wizardMs, 'a wizard frame');
+      try {
+        await waitFor(async () => (await wizardFrame(page)) !== null, WAIT.wizardMs, 'a wizard frame');
+      } catch (error) {
+        console.log(framesLine(await frameUrls(page)));
+        throw error;
+      }
       await sleep(WAIT.failureMs);
 
       const frame = await wizardFrame(page);
       if (frame === null) {
+        console.log(framesLine(await frameUrls(page)));
         console.log('READ wizard: no wizard frame found');
         await browser.disconnect();
         return 1;

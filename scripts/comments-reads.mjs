@@ -1,6 +1,7 @@
 // The comments reader: builds the five-mark document for the Comments screen check, judges what the screen shows,
 // and gives the launch environment of the check through the agent path guard. Reads and runs no file.
 import { launchEnvironment } from './agent-path.mjs';
+import { framesOf } from './wizard-reads.mjs';
 
 // The marks the five-mark document must show: one comment, two additions, two removals.
 export const FIVE_MARKS = { comment: 1, addition: 2, removal: 2 };
@@ -33,6 +34,24 @@ export function commentsVerdict(reading) {
     return { lines: ['READ comments: ok'], failed: false };
   }
   return { lines: [`READ comments: FAIL ${what}`], failed: true };
+}
+
+// Answers the first frame of the walk whose page has a button with the trimmed text, or null. A frame whose evaluate
+// throws (detached) is skipped.
+export async function frameWithButton(page, text) {
+  for (const frame of await framesOf(page)) {
+    let holds;
+    try {
+      holds = await frame.evaluate(
+        (wanted) => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === wanted),
+        text,
+      );
+    } catch {
+      continue;
+    }
+    if (holds) return frame;
+  }
+  return null;
 }
 
 // The launch environment of the comments check: the agent path guard unchanged.
