@@ -16,9 +16,12 @@ export const LAYOUT_CSS = `
   max-width: none;
   min-width: 0;
 }
-#theia-left-content-panel.theia-mod-collapsed,
-#theia-right-content-panel.theia-mod-collapsed {
+#theia-app-shell #theia-left-content-panel.theia-mod-collapsed,
+#theia-app-shell #theia-right-content-panel.theia-mod-collapsed {
   max-width: none;
+}
+.jawata-sidebar-strip .theia-sidebar-menu {
+  flex-direction: row;
 }
 .lm-TabBar.theia-app-left.jawata-sidebar-left .lm-TabBar-tab.lm-mod-current,
 .lm-TabBar.theia-app-right.jawata-sidebar-right .lm-TabBar-tab.lm-mod-current {
@@ -47,4 +50,14 @@ export function layoutFor(side) {
 /** The index of the first tab whose right edge passes the available width, or -1 when none does. */
 export function firstOverflowingTab(tabs, availableWidth) {
   return tabs.findIndex(tab => tab.offsetLeft + tab.offsetWidth > availableWidth);
+}
+
+/**
+ * The minimum width in pixels of a side bar's strip: a collapsed panel holds every icon and menu, an expanded one one tab width.
+ */
+export function stripFloorWidth({ collapsed, tabCount, menuCount, tabWidth }) {
+  if (!collapsed) {
+    return tabWidth;
+  }
+  return Math.max(tabWidth, (tabCount + menuCount) * tabWidth);
 }

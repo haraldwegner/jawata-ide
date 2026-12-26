@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { iconsInRow, rowOnTop, layoutVerdict } from './layout-reads.mjs';
+import { iconsInRow, rowOnTop, layoutVerdict, barDrawn, drawnIcons } from './layout-reads.mjs';
 
 // A rectangle of the given left and top, 20 pixels square.
 const icon = (left, top) => ({ left, top, right: left + 20, bottom: top + 20 });
@@ -72,4 +72,45 @@ test('layoutVerdict: a left and a right side whose icons are a column give READ 
   assert.ok(verdict.lines[0].startsWith('READ left: FAIL icons in a column'), verdict.lines[0]);
   assert.ok(verdict.lines[1].startsWith('READ right: FAIL icons in a column'), verdict.lines[1]);
   assert.equal(verdict.failed, true);
+});
+
+test('barDrawn: a 200 by 30 rectangle is drawn; a rectangle 0 wide or no rectangle is not, with a reason that starts bar not drawn', () => {
+  const drawn = barDrawn(rect(0, 0, 200, 30));
+  assert.equal(drawn.ok, true, JSON.stringify(drawn));
+  const zero = barDrawn(rect(0, 0, 0, 30));
+  assert.equal(zero.ok, false);
+  assert.ok(zero.reason.startsWith('bar not drawn'), zero.reason);
+  const none = barDrawn(null);
+  assert.equal(none.ok, false);
+  assert.ok(none.reason.startsWith('bar not drawn'), none.reason);
+});
+
+test('drawnIcons: drops a rectangle 0 wide and keeps a 20 by 20 one', () => {
+  const kept = drawnIcons([rect(0, 10, 0, 30), icon(0, 10)]);
+  assert.equal(kept.length, 1);
+  assert.deepEqual(kept[0], icon(0, 10));
+});
+
+test('layoutVerdict: a side whose bar is 0 wide gives a READ left: FAIL left bar not drawn line, failed, and no fewer than 2 text', () => {
+  const left = { icons: goodRow, bar: rect(0, 100, 0, 130), panel: goodPanel, content: goodContent };
+  const right = { icons: goodRow, bar: goodBar, panel: goodPanel, content: goodContent };
+  const verdict = layoutVerdict({ left, right });
+  assert.ok(verdict.lines[0].startsWith('READ left: FAIL left bar not drawn'), verdict.lines[0]);
+  assert.equal(verdict.lines[0].includes('fewer than 2'), false, verdict.lines[0]);
+  assert.equal(verdict.failed, true);
+});
+
+test('layoutVerdict: a side with three icons of which two have no width gives a READ left: FAIL fewer than 2 icons line', () => {
+  const icons = [icon(0, 10), rect(30, 10, 30, 10), rect(60, 10, 60, 10)];
+  const left = { icons, bar: goodBar, panel: goodPanel, content: goodContent };
+  const right = { icons: goodRow, bar: goodBar, panel: goodPanel, content: goodContent };
+  const verdict = layoutVerdict({ left, right });
+  assert.ok(verdict.lines[0].startsWith('READ left: FAIL fewer than 2 icons'), verdict.lines[0]);
+});
+
+test('layoutVerdict: a bar 10 pixels under the panel top gives a line holding row not on top', () => {
+  const left = { icons: goodRow, bar: rect(0, 110, 200, 140), panel: goodPanel, content: goodContent };
+  const right = { icons: goodRow, bar: goodBar, panel: goodPanel, content: goodContent };
+  const verdict = layoutVerdict({ left, right });
+  assert.ok(verdict.lines[0].includes('row not on top'), verdict.lines[0]);
 });

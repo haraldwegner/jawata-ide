@@ -30,10 +30,10 @@ export function iconsInRow(rects) {
  */
 export function rowOnTop(barRect, panelRect, contentRect) {
   if (Math.abs(barRect.top - panelRect.top) > TOLERANCE) {
-    return { ok: false, reason: 'the bar is below the top of its panel' };
+    return { ok: false, reason: 'row not on top: the bar is below the top of its panel' };
   }
   if (contentRect !== null && barRect.bottom > contentRect.top + TOLERANCE) {
-    return { ok: false, reason: 'the bar reaches down over the content' };
+    return { ok: false, reason: 'row not on top: the bar reaches down over the content' };
   }
   return { ok: true };
 }
@@ -44,8 +44,14 @@ export function layoutVerdict(reading) {
   let failed = false;
   for (const side of ['left', 'right']) {
     const { icons, bar, panel, content } = reading[side];
+    const drawn = barDrawn(bar);
+    if (!drawn.ok) {
+      failed = true;
+      lines.push(`READ ${side}: FAIL ${side} ${drawn.reason}`);
+      continue;
+    }
     const reasons = [];
-    const row = iconsInRow(icons);
+    const row = iconsInRow(drawnIcons(icons));
     if (!row.ok) { reasons.push(row.reason); }
     const top = rowOnTop(bar, panel, content);
     if (!top.ok) { reasons.push(top.reason); }
@@ -57,4 +63,18 @@ export function layoutVerdict(reading) {
     }
   }
   return { lines, failed };
+}
+
+/** The rectangles wider and higher than 1 pixel: an icon with no width or no height is not drawn. */
+export function drawnIcons(rects) {
+  return rects.filter(r => (r.right - r.left) > TOLERANCE && (r.bottom - r.top) > TOLERANCE);
+}
+
+/** Whether the bar is drawn: a rectangle wider and higher than 1 pixel; null is no element. */
+export function barDrawn(barRect) {
+  if (barRect === null) { return { ok: false, reason: 'bar not drawn: no element' }; }
+  const width = barRect.right - barRect.left;
+  const height = barRect.bottom - barRect.top;
+  if (width > TOLERANCE && height > TOLERANCE) { return { ok: true }; }
+  return { ok: false, reason: `bar not drawn: width ${width}, height ${height}` };
 }

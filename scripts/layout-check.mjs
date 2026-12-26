@@ -19,6 +19,8 @@ const WAIT = {
   layoutMs: 3000,
 };
 const DEBUG_PORT = 9342;
+// One window size for every run: the collapsed left bar needs up to (7 icons + 2 menus) * 48 = 432 px and the right one 144 px, which would squeeze an 800 px window to a 224 px editor.
+const VIEWPORT = { width: 1280, height: 800 };
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const APP_LOG = '/tmp/28l-ide-window-home/app.log';
 
@@ -114,6 +116,7 @@ async function main() {
     const page = pages[index];
     try {
       await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
+      await page.setViewport(VIEWPORT);
       await sleep(WAIT.layoutMs);
       const readings = {};
       for (const side of ['left', 'right']) {
@@ -121,6 +124,7 @@ async function main() {
         readings[side] = reading;
         console.log(`${side} icons: ${reading.icons.length}`);
         for (const r of reading.icons) console.log(`${side} icon: ${r.left},${r.top},${r.right},${r.bottom}`);
+        console.log(reading.bar ? `${side} bar: ${reading.bar.left},${reading.bar.top},${reading.bar.right},${reading.bar.bottom}` : `${side} bar: none`);
       }
       const result = layoutVerdict(readings);
       for (const line of result.lines) console.log(line);
