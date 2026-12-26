@@ -1,13 +1,14 @@
 // Tabs check: starts the jawata-ide window, reads the back and forward toolbar buttons, double-clicks the first editor tab twice and reads whether the editor area
 // is maximized before, after the first and after the second double-click, and judges the reading with tabsVerdict of tabs-reads.mjs. Run with node.
 // The window run belongs to the test staff. Written and syntax-checked, never run by the developer seat.
+// When a reading is FAIL it also prints a probe of the click and dblclick events that reached the page and the console and page errors seen since the shell appeared.
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appFailureBlock, electronLaunchArguments, pageChoice, shellFailureBlock } from './window-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
-import { tabsVerdict } from './tabs-reads.mjs';
+import { tabsVerdict, formatConsoleLines, formatProbeLines } from './tabs-reads.mjs';
 import { TOOLBAR_BUTTONS } from '../packages/jawata-panels/src/browser/toolbar-style.js';
 
 const SEL = {
@@ -75,6 +76,28 @@ function readMaximized(areaSelector) {
   return area === null ? null : area.classList.contains('theia-maximized');
 }
 
+// Runs in the page: records every click and dblclick that reaches the document, in the capture phase, into window.__tabsProbe.
+function installProbe() {
+  window.__tabsProbe = [];
+  for (const type of ['click', 'dblclick']) {
+    document.addEventListener(type, (event) => {
+      const el = event.target;
+      const id = el.id || '';
+      const cls = (el.classList && el.classList[0]) || '';
+      window.__tabsProbe.push({ type: event.type, detail: event.detail, target: el.tagName.toLowerCase() + '#' + id + '.' + cls });
+    }, true);
+  }
+}
+
+// Runs in the page: the same description as installProbe gives for the element at the point, or the text 'nothing' when there is none.
+function describePoint(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (el === null) return 'nothing';
+  const id = el.id || '';
+  const cls = (el.classList && el.classList[0]) || '';
+  return el.tagName.toLowerCase() + '#' + id + '.' + cls;
+}
+
 async function main() {
   if (!existsSync(ELECTRON)) {
     console.log(`tabs check: no Electron binary at ${ELECTRON}; run npm install first`);
@@ -115,6 +138,12 @@ async function main() {
     const page = pages[index];
     try {
       await page.waitForSelector(SEL.shell, { timeout: WAIT.shellMs });
+      const messages = [];
+      page.on('console', (message) => {
+        const type = message.type();
+        if (type === 'error' || type === 'warning') messages.push({ type, text: message.text() });
+      });
+      page.on('pageerror', (error) => { messages.push({ type: 'pageerror', text: error.message }); });
       await page.setViewport(VIEWPORT);
       await sleep(WAIT.layoutMs);
 
@@ -124,13 +153,19 @@ async function main() {
 
       let afterFirst = null;
       let afterSecond = null;
+      const events = [];
       if (hasTab) {
+        await page.evaluate(installProbe);
+        const box = await (await page.$(SEL.tab)).boundingBox();
+        events.push({ type: 'point', detail: 0, target: await page.evaluate(describePoint, box.x + box.width / 2, box.y + box.height / 2) });
         await page.click(SEL.tab, { count: 2 });
         await sleep(WAIT.tabMs);
         afterFirst = await page.evaluate(readMaximized, SEL.area);
         await page.click(SEL.tab, { count: 2 });
         await sleep(WAIT.tabMs);
         afterSecond = await page.evaluate(readMaximized, SEL.area);
+        const probed = await page.evaluate(() => window.__tabsProbe);
+        events.push(...probed);
       }
 
       const readings = {
@@ -142,6 +177,10 @@ async function main() {
       };
       const result = tabsVerdict(readings);
       for (const line of result.lines) console.log(line);
+      if (result.failed) {
+        for (const line of formatProbeLines(events)) console.log(line);
+        for (const line of formatConsoleLines(messages)) console.log(line);
+      }
       try {
         await page.screenshot({ path: SHOT });
         console.log(`tabs check: screenshot at ${SHOT}`);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MIN_BUTTON_PX, tabsVerdict } from './tabs-reads.mjs';
+import { MIN_BUTTON_PX, tabsVerdict, formatConsoleLines, formatProbeLines } from './tabs-reads.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -64,4 +64,54 @@ test('no tab to double-click gives the two no-tab FAIL lines', () => {
     assert.equal(v.lines[2], 'READ maximize: FAIL no tab to double-click');
     assert.equal(v.lines[3], 'READ restore: FAIL no tab to double-click');
     assert.equal(v.failed, true);
+});
+
+test('formatConsoleLines of no messages gives an empty array', () => {
+    assert.deepEqual(formatConsoleLines([]), []);
+});
+
+test('one console error gives the one line console: [error] <text>', () => {
+    assert.deepEqual(formatConsoleLines([{ type: 'error', text: 'Maximum update depth exceeded' }]), [
+        'console: [error] Maximum update depth exceeded',
+    ]);
+});
+
+test('25 console messages give exactly 20 lines, the first 20 in order, each starting with console: [', () => {
+    const messages = Array.from({ length: 25 }, (_, i) => ({ type: 'error', text: `m${i}` }));
+    const lines = formatConsoleLines(messages);
+    assert.equal(lines.length, 20);
+    for (let i = 0; i < 20; i += 1) {
+        assert.equal(lines[i], `console: [error] m${i}`);
+        assert.ok(lines[i].startsWith('console: ['));
+    }
+});
+
+test('a text with a line break gives a line with one space in its place, and a text over 300 characters is cut to 300 and ...', () => {
+    assert.equal(formatConsoleLines([{ type: 'warning', text: 'a\nb' }])[0], 'console: [warning] a b');
+    assert.equal(formatConsoleLines([{ type: 'error', text: 'y'.repeat(400) }])[0], `console: [error] ${'y'.repeat(300)}...`);
+});
+
+test('formatProbeLines of no events gives the one line probe: no click or dblclick event reached the page', () => {
+    assert.deepEqual(formatProbeLines([]), ['probe: no click or dblclick event reached the page']);
+});
+
+test('one dblclick event with detail 2 gives probe: dblclick detail=2 target=li#shell-tab-getting.started.widget', () => {
+    assert.deepEqual(formatProbeLines([{ type: 'dblclick', detail: 2, target: 'li#shell-tab-getting.started.widget' }]), [
+        'probe: dblclick detail=2 target=li#shell-tab-getting.started.widget',
+    ]);
+});
+
+test('15 probe events give exactly 10 lines', () => {
+    const events = Array.from({ length: 15 }, (_, i) => ({ type: 'click', detail: 1, target: `t${i}` }));
+    assert.equal(formatProbeLines(events).length, 10);
+});
+
+test('tabs-check.mjs listens to console and pageerror, prints the probe and console lines, and keeps { count: 2 } exactly twice', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const text = readFileSync(path.join(here, 'tabs-check.mjs'), 'utf8');
+    for (const piece of ["page.on('console'", "page.on('pageerror'", 'formatConsoleLines', 'formatProbeLines', "'dblclick'", 'elementFromPoint']) {
+        assert.ok(text.includes(piece), `missing: ${piece}`);
+    }
+    assert.equal(text.split('{ count: 2 }').length - 1, 2);
+    assert.equal(text.includes('clickCount'), false);
 });

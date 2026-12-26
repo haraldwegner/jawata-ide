@@ -12,7 +12,8 @@
   },
   "theiaExtensions": [
     {
-      "electronMain": "src/electron-main/jawata-electron-main-module"
+      "electronMain": "src/electron-main/jawata-electron-main-module",
+      "frontendElectron": "src/electron-browser/jawata-electron-frontend-module"
     }
   ]
 }

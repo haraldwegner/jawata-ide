@@ -32,3 +32,19 @@ export function tabsVerdict(readings) {
 
     return { lines, failed: lines.some(line => line.includes(': FAIL')) };
 }
+
+// The page's console and error messages, as lines for the output of a FAIL: at most 20, in order; each line break becomes one space, and a text
+// over 300 characters is cut to its first 300 and ...
+export function formatConsoleLines(messages) {
+    return messages.slice(0, 20).map((message) => {
+        const flat = message.text.replace(/[\r\n]+/g, ' ');
+        const text = flat.length > 300 ? `${flat.slice(0, 300)}...` : flat;
+        return `console: [${message.type}] ${text}`;
+    });
+}
+
+// The click and dblclick events that reached the page, as lines for the output of a FAIL: at most 10, in order.
+export function formatProbeLines(events) {
+    if (events.length === 0) return ['probe: no click or dblclick event reached the page'];
+    return events.slice(0, 10).map((event) => `probe: ${event.type} detail=${event.detail} target=${event.target}`);
+}

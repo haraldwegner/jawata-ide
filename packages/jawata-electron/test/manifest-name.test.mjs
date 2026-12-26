@@ -21,6 +21,12 @@ test('the theiaExtensions electronMain entry names src/electron-main/jawata-elec
     assert.equal(entries[0].electronMain, 'src/electron-main/jawata-electron-main-module');
 });
 
+test('the theiaExtensions frontendElectron entry names src/electron-browser/jawata-electron-frontend-module, and electronMain is unchanged', () => {
+    const entries = JSON.parse(manifestText).theiaExtensions ?? [];
+    assert.equal(entries[0].frontendElectron, 'src/electron-browser/jawata-electron-frontend-module');
+    assert.equal(entries[0].electronMain, 'src/electron-main/jawata-electron-main-module');
+});
+
 test('the package is an ES module and depends on @theia/core at 1.78.1', () => {
     const manifest = JSON.parse(manifestText);
     assert.equal(manifest.type, 'module');
