@@ -280,6 +280,46 @@ export function noDialogLine() {
   return 'READ comments: FAIL step 7a no dialog after Open';
 }
 
+// The command and arguments of a whole-display picture: import takes the root window, scrot the path; any other tool throws.
+export function screenPictureArguments(tool, pngPath) {
+  if (tool === 'import') return { command: 'import', args: ['-window', 'root', pngPath] };
+  if (tool === 'scrot') return { command: 'scrot', args: [pngPath] };
+  throw new Error(`no screen picture tool named ${tool}`);
+}
+
+// The xdotool argument lists that drive the native open dialog like a person: Ctrl+L, the path, Enter.
+export function nativeDialogKeystrokes(path) {
+  if (typeof path !== 'string' || !path.startsWith('/')) {
+    throw new Error(`the native dialog path must be an absolute path, got ${path}`);
+  }
+  return [
+    ['key', 'ctrl+l'],
+    ['type', path],
+    ['key', 'Return'],
+  ];
+}
+
+// True when one window name holds Open, Select or Choose in any case; an empty list is false.
+export function holdsNativeDialog(names) {
+  return names.some((name) => /open|select|choose/i.test(name));
+}
+
+export function nativePictureLine(path) {
+  return `NATIVE: screen picture ${path}`;
+}
+
+export function nativeWindowLine(name) {
+  return `NATIVE: window ${name}`;
+}
+
+export function nativeDialogLine(present) {
+  return present ? 'NATIVE: dialog present' : 'NATIVE: dialog absent';
+}
+
+export function noNativeDialogLine() {
+  return 'READ comments: FAIL step 7b native dialog absent';
+}
+
 // Reads the visible open dialogs in the top page with one evaluate call.
 export async function readDialogs(page) {
   return page.evaluate((overlaySel) => {

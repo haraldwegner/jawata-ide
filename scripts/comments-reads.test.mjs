@@ -598,3 +598,74 @@ test('every reportFailure call in comments-check.mjs passes folderMode as its se
   assert.ok(all.length - 1 > 0);
   assert.equal(withFolderMode.length - 1, all.length - 1);
 });
+
+test('screenPictureArguments answers import with the root window, scrot with the path, and throws naming any other tool', async () => {
+  const { screenPictureArguments } = await import('./comments-reads.mjs');
+  assert.deepEqual(screenPictureArguments('import', '/tmp/x.png'), { command: 'import', args: ['-window', 'root', '/tmp/x.png'] });
+  assert.deepEqual(screenPictureArguments('scrot', '/tmp/x.png'), { command: 'scrot', args: ['/tmp/x.png'] });
+  assert.throws(() => screenPictureArguments('maim', '/tmp/x.png'), (e) => e.message.includes('maim'));
+});
+
+test('nativeDialogKeystrokes answers the ctrl+l, type and Return lists of the path in that order, and throws for a relative path', async () => {
+  const { nativeDialogKeystrokes } = await import('./comments-reads.mjs');
+  assert.deepEqual(nativeDialogKeystrokes('/tmp/28l-ide-window-home/docs/callouts.md'), [
+    ['key', 'ctrl+l'],
+    ['type', '/tmp/28l-ide-window-home/docs/callouts.md'],
+    ['key', 'Return'],
+  ]);
+  assert.throws(() => nativeDialogKeystrokes('relative.md'), (e) => e.message.includes('relative.md'));
+});
+
+test('holdsNativeDialog answers true for a name with Open, Select or Choose in any case, false for other names and for an empty list', async () => {
+  const { holdsNativeDialog } = await import('./comments-reads.mjs');
+  assert.equal(holdsNativeDialog(['jawata-ide', 'Open File']), true);
+  assert.equal(holdsNativeDialog(['jawata-ide', 'Select Folder']), true);
+  assert.equal(holdsNativeDialog(['jawata-ide', 'choose a file']), true);
+  assert.equal(holdsNativeDialog(['jawata-ide', 'readme.txt - jawata-ide']), false);
+  assert.equal(holdsNativeDialog([]), false);
+});
+
+test('the native line builders answer the exact texts: screen picture, window, dialog present or absent, and the step 7b FAIL line', async () => {
+  const lines = await import('./comments-reads.mjs');
+  assert.equal(lines.nativePictureLine('/tmp/x.png'), 'NATIVE: screen picture /tmp/x.png');
+  assert.equal(lines.nativeWindowLine('jawata-ide'), 'NATIVE: window jawata-ide');
+  assert.equal(lines.nativeDialogLine(true), 'NATIVE: dialog present');
+  assert.equal(lines.nativeDialogLine(false), 'NATIVE: dialog absent');
+  assert.equal(lines.noNativeDialogLine(), 'READ comments: FAIL step 7b native dialog absent');
+});
+
+test('comments-check.mjs uses the native picture, keystroke, window-name and dialog functions and the comments-native-absent picture', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.ok(text.includes('screenPictureArguments('));
+  assert.ok(text.includes('nativeDialogKeystrokes('));
+  assert.ok(text.includes('holdsNativeDialog('));
+  assert.ok(text.includes('nativeDialogLine('));
+  assert.ok(text.includes('noNativeDialogLine('));
+  assert.ok(text.includes('comments-native-absent'));
+});
+
+test('comments-check.mjs reads the native dialog after the Open click and before the first page.keyboard.type(', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  const click = text.indexOf('clickButton(screenFrame, TEXT.openButton)');
+  const native = text.indexOf('holdsNativeDialog(');
+  const typing = text.indexOf('page.keyboard.type(');
+  assert.ok(click >= 0, 'the Open click is not in the check');
+  assert.ok(native > click, 'holdsNativeDialog( does not come after the Open click');
+  assert.ok(native < typing, 'holdsNativeDialog( does not come before the first page.keyboard.type(');
+});
+
+test('comments-check.mjs runs the page-level dialog branch only under if (!nativeDriven), before the first page.keyboard.type(', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  const guard = text.indexOf('if (!nativeDriven)');
+  assert.ok(guard >= 0, 'if (!nativeDriven) is not in the check');
+  assert.ok(guard < text.indexOf('page.keyboard.type('), 'if (!nativeDriven) does not come before the first page.keyboard.type(');
+});
+
+test('comments-check.mjs holds no THEIA_ELECTRON_DISABLE_NATIVE_ELEMENTS', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./comments-check.mjs', import.meta.url), 'utf8');
+  assert.equal(text.includes('THEIA_ELECTRON_DISABLE_NATIVE_ELEMENTS'), false);
+});

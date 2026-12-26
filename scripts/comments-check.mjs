@@ -1,12 +1,12 @@
 // Comments check (W4-B): starts the jawata-ide window, reaches the Comments screen, opens a five-mark copy of the callouts fixture
 // through the screen's own open dialog, and reads the document the screen shows. Judges what it read with the pure functions of
 // comments-reads.mjs. Run with node. Not run in this stage: written only; the first window run settles the inferred parts.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appFailureBlock, pageChoice, shellFailureBlock } from './window-reads.mjs';
-import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs, isTraceText, traceReport, commentsFolderFromEnv, commentsLaunchArguments, commentsShotPath, FOLDER_README_NAME, FOLDER_README_TEXT } from './comments-reads.mjs';
+import { fiveMarkDocument, commentsVerdict, commentsScreenshotPath, frameWithButton, failureScreenshotPath, pageLines, unfoldScreensView, openExplorer, commentsStepLine, pathFieldIn, dialogAction, dialogLine, noDialogLine, readDialogs, isTraceText, traceReport, commentsFolderFromEnv, commentsLaunchArguments, commentsShotPath, FOLDER_README_NAME, FOLDER_README_TEXT, screenPictureArguments, nativeDialogKeystrokes, holdsNativeDialog, nativePictureLine, nativeWindowLine, nativeDialogLine, noNativeDialogLine } from './comments-reads.mjs';
 import { frameHolding, frameUrls, framesLine, viewPartHeight, heightVerdict } from './wizard-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { launchEnvironment, makeStandInPath } from './agent-path.mjs';
@@ -34,7 +34,10 @@ const WAIT = {
   dialogMs: 1500, // inferred: time for the file dialog to take the location
   settleMs: 500,
   startMs: 3000,
+  nativeMs: 3000, // the native dialog's window: time to appear after the Open button
 };
+// The whole-display picture tool found by the tool check (import; scrot is not installed here).
+const PICTURE_TOOL = 'import';
 const DEBUG_PORT = 9345;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const APP_LOG = '/tmp/28l-ide-window-home/comments-app.log';
@@ -111,6 +114,26 @@ async function reportFailure(page, folderMode) {
   } catch (error) {
     console.log(`comments check: could not report the failure: ${error.message}`);
   }
+}
+
+// Takes the whole-display picture with PICTURE_TOOL to the check's path for the name; prints its line, or why it was not taken.
+function takeNativePicture(name, folderMode) {
+  const path = commentsShotPath(name, folderMode);
+  rmSync(path, { force: true });
+  const { command, args } = screenPictureArguments(PICTURE_TOOL, path);
+  const run = spawnSync(command, args, { env: process.env, encoding: 'utf8' });
+  if (run.error || run.status !== 0) {
+    console.log(`comments check: no native picture: ${run.error ? run.error.message : `exit status ${run.status}`}`);
+    return;
+  }
+  console.log(nativePictureLine(path));
+}
+
+// The names of the visible windows, one xdotool call for the ids and one per id; the check's own environment.
+function listWindowNames() {
+  const search = spawnSync('xdotool', ['search', '--onlyvisible', '--name', ''], { env: process.env, encoding: 'utf8' });
+  const ids = search.status === 0 ? search.stdout.split('\n').filter((id) => id !== '') : [];
+  return ids.map((id) => spawnSync('xdotool', ['getwindowname', id], { env: process.env, encoding: 'utf8' }).stdout.trim());
 }
 
 async function main() {
@@ -266,6 +289,35 @@ async function main() {
       await browser.disconnect();
       return 1;
     }
+    // (3b) the native dialog: the operating system's own file dialog, which a page screenshot cannot show
+    let nativeDriven = false;
+    await sleep(WAIT.nativeMs);
+    takeNativePicture('comments-native', folderMode);
+    const windowNames = listWindowNames();
+    for (const name of windowNames) console.log(nativeWindowLine(name));
+    const nativePresent = holdsNativeDialog(windowNames);
+    console.log(nativeDialogLine(nativePresent));
+    if (!nativePresent) {
+      takeNativePicture('comments-native-absent', folderMode);
+      console.log(noNativeDialogLine());
+      await reportFailure(page, folderMode);
+      await browser.disconnect();
+      return 1;
+    }
+    for (const keys of nativeDialogKeystrokes(docPath)) {
+      spawnSync('xdotool', keys, { env: process.env });
+      await sleep(WAIT.settleMs);
+    }
+    await sleep(WAIT.dialogMs);
+    try {
+      await page.screenshot({ path: commentsShotPath('comments-open-after', folderMode) });
+    } catch (error) {
+      console.log(`comments check: no after-Enter screenshot: ${error.message}`);
+    }
+    nativeDriven = true;
+
+    // (3c) the page-level dialog of the older branch: kept, and run only when the native dialog was not driven
+    if (!nativeDriven) {
     await sleep(WAIT.dialogMs);
     try {
       await page.screenshot({ path: commentsShotPath('comments-open', folderMode) });
@@ -305,6 +357,7 @@ async function main() {
     }
     console.log('comments check: after Enter:');
     console.log(dialogLine(await readDialogs(page)));
+    }
 
     // (4) the document the screen shows, read from the frame that holds it
     let docFrame = null;
