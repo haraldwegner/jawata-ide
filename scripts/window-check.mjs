@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   FORBIDDEN_PALETTE_LABELS, controlTitle, verdict, appFailureBlock, electronLaunchArguments,
-  pageChoice, shellFailureBlock, readingBlock, deployedPlugins, expectedPluginIds,
+  pageChoice, shellFailureBlock, readingBlock, deployedPlugins, expectedPluginIds, deployLogLines,
 } from './window-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 
@@ -156,6 +156,7 @@ async function main() {
       palette: { control: { title: control, rows: controlRows }, forbidden },
     });
     for (const line of result.lines) console.log(line);
+    if (result.failed) for (const line of deployLogLines(readFileSync(APP_LOG, 'utf8'))) console.log(`deploy log: ${line}`);
     await browser.disconnect();
     return result.failed ? 1 : 0;
     } catch (error) {

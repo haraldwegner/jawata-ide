@@ -52,10 +52,45 @@ test('deployedPlugins of a log with none of the deploy lines answers three empty
   assert.deepStrictEqual(reads.deployedPlugins('nothing here\nat all'), { ids: [], paths: [], batches: [] });
 });
 
-test('expectedPluginIds gives each manifest publisher.name in lower case', () => {
+// The deploy log of the window run as Theia printed it (sprint 28l-ide S9a, R9x): the path array runs over several lines.
+const WINDOW_LOG = [
+  '2026-12-26T03:32:16.396Z plugin-ext:PluginDeployerImpl DEBUG will deploy plugin jawata-chat with changes ["PluginVsCodeDirectoryHandler"] and this plugin has been resolved by LocalDirectoryPluginDeployerResolver',
+  '2026-12-26T03:32:16.396Z plugin-ext:PluginDeployerImpl DEBUG will deploy plugin jawata-java with changes ["PluginVsCodeDirectoryHandler"] and this plugin has been resolved by LocalDirectoryPluginDeployerResolver',
+  '2026-12-26T03:32:16.396Z plugin-ext:PluginDeployerImpl DEBUG local path to deploy on remote instance [',
+  "  '/tmp/28l-ide-s9a/plugins/jawata-chat/extension',",
+  "  '/tmp/28l-ide-s9a/plugins/jawata-java/extension'",
+  ']',
+  '2026-12-26T03:32:16.400Z core:Stopwatch INFO Deploy batch of 2 accepted plugins: 4.0 ms [0.763 s since backend process start]',
+].join('\n');
+
+test('a deploy log in the form the window run printed gives no plugin failure', () => {
+  const deployed = reads.deployedPlugins(WINDOW_LOG);
+  assert.deepStrictEqual(deployed.ids, ['jawata-chat', 'jawata-java']);
+  assert.deepStrictEqual(deployed.paths, ['/tmp/28l-ide-s9a/plugins/jawata-chat/extension', '/tmp/28l-ide-s9a/plugins/jawata-java/extension']);
+  assert.deepStrictEqual(deployed.batches, [2]);
+  const expected = reads.expectedPluginIds([{ publisher: 'jawata', name: 'jawata-chat' }, { publisher: 'jawata', name: 'jawata-java' }]);
+  assert.deepStrictEqual(reads.pluginsFailures(deployed, expected, '/tmp/28l-ide-s9a/plugins'), []);
+});
+
+test('an empty array printed as local path to deploy on remote instance [] gives no path', () => {
+  const log = '2026-12-26T03:32:16.396Z plugin-ext:PluginDeployerImpl DEBUG local path to deploy on remote instance []';
+  assert.deepStrictEqual(reads.deployedPlugins(log).paths, []);
+});
+
+test('deployLogLines answers up to ten of the lines holding will deploy plugin or Deploy batch, in log order and word for word', () => {
+  const deployLine = (i) => `2026-12-26T03:32:16.396Z plugin-ext:PluginDeployerImpl DEBUG will deploy plugin p${i} with changes {"added":true}`;
+  const many = ['unrelated a', ...Array.from({ length: 12 }, (_, i) => deployLine(i + 1)), 'unrelated b', 'unrelated c'];
+  const first = reads.deployLogLines(many.join('\n'));
+  assert.deepStrictEqual(first, many.slice(1, 11));
+  assert.ok(!first.some((line) => line.includes('unrelated')), first.join('\n'));
+  const two = ['unrelated a', deployLine(1), 'unrelated b', deployLine(2)];
+  assert.deepStrictEqual(reads.deployLogLines(two.join('\n')), [deployLine(1), deployLine(2)]);
+});
+
+test('expectedPluginIds gives each manifest name in lower case, the form of Theia\'s will deploy plugin line', () => {
   assert.deepStrictEqual(
-    reads.expectedPluginIds([{ publisher: 'Jawata', name: 'chat' }, { publisher: 'jawata', name: 'Java' }]),
-    ['jawata.chat', 'jawata.java'],
+    reads.expectedPluginIds([{ publisher: 'Jawata', name: 'Jawata-Chat' }, { publisher: 'jawata', name: 'jawata-java' }]),
+    ['jawata-chat', 'jawata-java'],
   );
 });
 

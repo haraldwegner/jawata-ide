@@ -12,19 +12,26 @@ export function deployedPlugins(logText) {
   for (const line of logText.split('\n')) {
     const id = /will deploy plugin (\S+)/.exec(line);
     if (id && !ids.includes(id[1])) ids.push(id[1]);
-    const local = line.indexOf('local path to deploy on remote instance');
-    if (local !== -1) {
-      for (const match of line.slice(local).matchAll(/\/[^\s'",\]]+/g)) paths.push(match[0]);
-    }
     const batch = /Deploy batch of (\d+) accepted plugins/.exec(line);
     if (batch) batches.push(Number(batch[1]));
+  }
+  // Theia prints the paths as one bracketed array that may run over several lines, so the array is read from the whole text.
+  for (const array of logText.matchAll(/local path to deploy on remote instance\s*\[([^\]]*)\]/g)) {
+    for (const match of array[1].matchAll(/\/[^\s'",\]]+/g)) paths.push(match[0]);
   }
   return { ids, paths, batches };
 }
 
-// Answers the ids the manifests give, publisher.name in lower case.
+// Answers the ids the manifests give in the form of Theia's `will deploy plugin` line: the manifest name in lower case
+// (the local directory resolver names a plugin after its folder, which carries the manifest name; the line has no publisher).
 export function expectedPluginIds(manifests) {
-  return manifests.map((m) => `${m.publisher}.${m.name}`.toLowerCase());
+  return manifests.map((m) => String(m.name).toLowerCase());
+}
+
+// Answers up to `limit` lines (default 10) of the log that hold `will deploy plugin` or `Deploy batch`, word for word and in log order,
+// so a failed reading shows the real text (the app log is deleted with the run's profile folder).
+export function deployLogLines(logText, limit = 10) {
+  return logText.split('\n').filter((line) => line.includes('will deploy plugin') || line.includes('Deploy batch')).slice(0, limit);
 }
 
 // Answers the reasons the deployed plugins do not match the expected ones: an extra or missing id, a path outside the plugins root,
