@@ -4,14 +4,13 @@
 // The verdict line, the same shape as the readers of java-reads.mjs.
 const verdict = (name, failure) => (failure === null ? `READ ${name}: ok` : `READ ${name}: FAIL ${failure}`);
 
-// The tab labels of the Screens page, in the order of App.svelte (lines 427-486).
-// Comments is optional: it shows only when hostScreens.comments is true.
+// The tab labels of the Screens page, in the order of App.svelte's nav (lines 427-486).
+// All eight are required: jawata-ide's page passes hostScreens.comments (vscode/src/webview/screens.ts lines 91-102), so Comments shows.
 export const SCREEN_TABS = {
-  required: ['Dashboard', 'Memory', 'Reporting', 'Seats', 'Workflow', 'Settings', 'Help'],
-  optional: ['Comments'],
+  required: ['Dashboard', 'Memory', 'Reporting', 'Seats', 'Workflow', 'Comments', 'Settings', 'Help'],
 };
 
-// screen-tabs: every required label is present; Comments may or may not be present.
+// screen-tabs: every required label is present.
 export function screenTabsReading({ labels }) {
   const missing = SCREEN_TABS.required.find((label) => !labels.includes(label));
   return verdict('screen-tabs', missing === undefined ? null : `the tab "${missing}" is missing, the tabs are ${JSON.stringify(labels)}`);
@@ -38,4 +37,60 @@ const ERROR_MARKER = 'jawata has no screen named';
 // screen-error: the frame text of a screen holds no error marker.
 export function screenErrorReading(screenName, frameText) {
   return verdict('screen-error', frameText.includes(ERROR_MARKER) ? `the ${screenName} screen shows the error "${ERROR_MARKER}"` : null);
+}
+
+// The 16 studio screens, in order. `file` is the component's file; `tab` is the Screens tab it is found on (null: not on a tab);
+// `marker` is what the driver looks for: a CSS `selector`, and a `text` the element must contain when one is given.
+// Each marker is read from the screen's own markup at the line named beside it.
+export const SCREENS = [
+  { name: 'app', file: 'App.svelte', tab: null, marker: { selector: 'nav.nav-tabs button.tab' } }, // App.svelte:427-486
+  { name: 'projectform', file: 'ProjectForm.svelte', tab: 'Dashboard', marker: { selector: 'h3', text: 'From a folder' } }, // ProjectForm.svelte:284
+  { name: 'projectlist', file: 'ProjectList.svelte', tab: 'Dashboard', marker: { selector: 'h2', text: 'Agent deploy' } }, // ProjectList.svelte:1073
+  { name: 'workspacelist', file: 'WorkspaceList.svelte', tab: 'Dashboard', marker: { selector: 'h2', text: 'Workspaces' } }, // WorkspaceList.svelte:238
+  { name: 'runtimesettings', file: 'RuntimeSettings.svelte', tab: 'Settings', marker: { selector: 'h2', text: 'Settings' } }, // RuntimeSettings.svelte:607
+  { name: 'memoryview', file: 'MemoryView.svelte', tab: 'Memory', marker: { selector: 'button', text: 'Back up now' } }, // React: packages/screens/src/Memory.tsx:351
+  { name: 'fieldview', file: 'FieldView.svelte', tab: 'Reporting', marker: { selector: 'label.screen-check', text: 'Go silent about failures' } }, // React: Reporting.tsx:87
+  { name: 'seatsview', file: 'SeatsView.svelte', tab: 'Seats', marker: { selector: 'div.screen' } }, // React: packages/screens/src/Seats.tsx:165
+  { name: 'workflowview', file: 'WorkflowView.svelte', tab: 'Workflow', marker: { selector: '.wf-org' } }, // React: packages/screens/src/Workflow.tsx:130
+  { name: 'enginebar', file: 'EngineBar.svelte', tab: null, marker: { selector: 'footer.engine-bar' } }, // EngineBar.svelte:35-37
+  { name: 'editorupdateprompt', file: 'EditorUpdatePrompt.svelte', tab: null, marker: { selector: '.editor-card' } }, // EditorUpdatePrompt.svelte:72
+  { name: 'contextmenu', file: 'ContextMenu.svelte', tab: 'Dashboard', marker: { selector: '.context-menu[role=menu]' } }, // ContextMenu.svelte:59
+  { name: 'aboutmodal', file: 'AboutModal.svelte', tab: 'Help', marker: { selector: '[role=dialog] h2', text: 'About jawata-studio' } }, // AboutModal.svelte:34-36
+  { name: 'confirmdialog', file: 'ConfirmDialog.svelte', tab: 'Dashboard', marker: { selector: '.confirm-card' } }, // ConfirmDialog.svelte:31
+  { name: 'helpview', file: 'HelpView.svelte', tab: 'Help', marker: { selector: 'h2', text: 'Help & Documentation' } }, // HelpView.svelte:27
+  { name: 'startupproblem', file: 'StartupProblem.svelte', tab: null, marker: { selector: '[role=alert] h1', text: 'jawata-studio could not read its settings' } }, // StartupProblem.svelte:8-9
+];
+
+// The screens with no way in from the page, or no way in that writes nothing: their exact line when the marker is not found.
+const NO_WAY_IN = {
+  startupproblem: 'no way in from the page: StartupProblem',
+  editorupdateprompt: 'not reachable without a write: EditorUpdatePrompt',
+  enginebar: 'not reachable without a write: EngineBar',
+  confirmdialog: 'not reachable without a write: ConfirmDialog (no enabled "Delete all workspaces" control, or it opened no dialog)',
+};
+
+const baseName = (file) => file.replace(/\.svelte$/, '');
+
+// The failure a found screen's frame text shows, or null when it shows content.
+function failureIn(name, text) {
+  if (name === 'runtimesettings' && text.includes('Loading settings...')) {
+    return 'the runtimesettings screen shows "Loading settings..."';
+  }
+  const phrase = EMPTY_PHRASES.find((candidate) => text.includes(candidate));
+  if (phrase !== undefined) return `the ${baseName(SCREENS.find((s) => s.name === name).file)} screen shows the empty state "${phrase}"`;
+  if (text.includes(ERROR_MARKER)) return `the ${baseName(SCREENS.find((s) => s.name === name).file)} screen shows the error "${ERROR_MARKER}"`;
+  return null;
+}
+
+// screen-<name>: `seen` is {found, text}: found is whether the driver found the marker, text is the frame text it read.
+export function screenReading(name, seen) {
+  const screen = SCREENS.find((candidate) => candidate.name === name);
+  if (screen === undefined) throw new Error(`no studio screen named ${name}`);
+  if (!seen.found) {
+    if (NO_WAY_IN[name] !== undefined) return verdict(`screen-${name}`, NO_WAY_IN[name]);
+    const where = screen.tab === null ? 'outside the tabs' : `on the ${screen.tab} tab`;
+    const marker = screen.marker.text === undefined ? screen.marker.selector : `${screen.marker.selector} reading "${screen.marker.text}"`;
+    return verdict(`screen-${name}`, `${baseName(screen.file)}: ${marker} not found ${where}; read "${seen.text.slice(0, 80)}"`);
+  }
+  return verdict(`screen-${name}`, failureIn(name, seen.text));
 }

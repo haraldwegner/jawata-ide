@@ -1,18 +1,89 @@
 // Tests the pure readers of the Screens window check on sample values; no window, no process is started.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SCREEN_TABS, screenTabsReading, screenEmptyReading, screenErrorReading } from './screens-reads.mjs';
+import { SCREEN_TABS, SCREENS, screenReading, screenTabsReading, screenEmptyReading, screenErrorReading } from './screens-reads.mjs';
 
-const REQUIRED = ['Dashboard', 'Memory', 'Reporting', 'Seats', 'Workflow', 'Settings', 'Help'];
+const TABS = ['Dashboard', 'Memory', 'Reporting', 'Seats', 'Workflow', 'Comments', 'Settings', 'Help'];
+const ORDER = [
+  'app', 'projectform', 'projectlist', 'workspacelist', 'runtimesettings', 'memoryview', 'fieldview', 'seatsview',
+  'workflowview', 'enginebar', 'editorupdateprompt', 'contextmenu', 'aboutmodal', 'confirmdialog', 'helpview', 'startupproblem',
+];
 
-test('screen-tabs: the seven required labels pass, with or without Comments', () => {
-  assert.equal(SCREEN_TABS.required.length, 7);
-  assert.equal(screenTabsReading({ labels: REQUIRED }), 'READ screen-tabs: ok');
-  assert.equal(screenTabsReading({ labels: [...REQUIRED, 'Comments'] }), 'READ screen-tabs: ok');
+test('SCREENS holds exactly the 16 studio screens in order', () => {
+  assert.deepEqual(SCREENS.map((screen) => screen.name), ORDER);
 });
 
-test('screen-tabs: a missing required label fails naming that label', () => {
-  const without = REQUIRED.filter((label) => label !== 'Reporting');
+test('a found screen with a clean text reads ok, for each of the 16', () => {
+  for (const name of ORDER) {
+    assert.equal(screenReading(name, { found: true, text: 'a clean frame with 3 rows' }), `READ screen-${name}: ok`);
+  }
+});
+
+test('a screen whose marker is not found never reads ok, and names its file name, for each of the 16', () => {
+  for (const screen of SCREENS) {
+    const line = screenReading(screen.name, { found: false, text: '' });
+    assert.ok(line.startsWith(`READ screen-${screen.name}: FAIL `), line);
+    assert.notEqual(line, `READ screen-${screen.name}: ok`);
+    assert.ok(line.includes(screen.file.replace(/\.svelte$/, '')), line);
+  }
+});
+
+test('ProjectForm not found names ProjectForm', () => {
+  assert.match(screenReading('projectform', { found: false, text: 'Dashboard' }), /^READ screen-projectform: FAIL .*ProjectForm/);
+});
+
+test('the screens with no way in or no write-free way read their exact lines when not found', () => {
+  assert.equal(
+    screenReading('startupproblem', { found: false, text: '' }),
+    'READ screen-startupproblem: FAIL no way in from the page: StartupProblem',
+  );
+  assert.equal(
+    screenReading('editorupdateprompt', { found: false, text: '' }),
+    'READ screen-editorupdateprompt: FAIL not reachable without a write: EditorUpdatePrompt',
+  );
+  assert.equal(
+    screenReading('enginebar', { found: false, text: '' }),
+    'READ screen-enginebar: FAIL not reachable without a write: EngineBar',
+  );
+  assert.match(
+    screenReading('confirmdialog', { found: false, text: '' }),
+    /^READ screen-confirmdialog: FAIL not reachable without a write: ConfirmDialog/,
+  );
+});
+
+test('a found screen whose text holds an empty-state phrase fails naming that phrase', () => {
+  assert.match(
+    screenReading('memoryview', { found: true, text: 'header No copies yet. footer' }),
+    /^READ screen-memoryview: FAIL .*No copies yet\./,
+  );
+});
+
+test('a found screen whose text holds the error marker fails naming it', () => {
+  assert.match(
+    screenReading('seatsview', { found: true, text: 'banner jawata has no screen named "Seats"' }),
+    /^READ screen-seatsview: FAIL .*jawata has no screen named/,
+  );
+});
+
+test('runtimesettings with the Loading settings text fails', () => {
+  assert.match(
+    screenReading('runtimesettings', { found: true, text: 'Settings Loading settings...' }),
+    /^READ screen-runtimesettings: FAIL .*Loading settings\.\.\./,
+  );
+});
+
+test('screen-tabs: the eight labels, Comments included, read ok', () => {
+  assert.equal(SCREEN_TABS.required.length, 8);
+  assert.equal(screenTabsReading({ labels: TABS }), 'READ screen-tabs: ok');
+});
+
+test('screen-tabs: seven labels with no Comments fail naming Comments', () => {
+  const without = TABS.filter((label) => label !== 'Comments');
+  assert.match(screenTabsReading({ labels: without }), /^READ screen-tabs: FAIL .*Comments/);
+});
+
+test('screen-tabs: a missing Reporting fails naming Reporting', () => {
+  const without = TABS.filter((label) => label !== 'Reporting');
   assert.match(screenTabsReading({ labels: without }), /^READ screen-tabs: FAIL .*Reporting/);
 });
 
