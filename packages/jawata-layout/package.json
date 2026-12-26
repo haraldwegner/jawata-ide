@@ -1,5 +1,5 @@
 {
-  "name": "@jawata/layout",
+  "name": "jawata-ide-layout",
   "version": "0.0.0",
   "private": true,
   "type": "module",

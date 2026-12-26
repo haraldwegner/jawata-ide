@@ -14,7 +14,7 @@ export function iconsInRow(rects) {
   const lefts = rects.map(r => r.left);
   const tops = rects.map(r => r.top);
   if (spread(lefts) <= TOLERANCE && spread(tops) > TOLERANCE) {
-    return { ok: false, reason: 'the icons form a column: equal left, tops differ by more than 1 pixel' };
+    return { ok: false, reason: 'icons in a column: equal left, tops differ by more than 1 pixel (the stock Theia layout)' };
   }
   if (spread(tops) > TOLERANCE) {
     return { ok: false, reason: 'the icons are not on one line: tops differ by more than 1 pixel' };

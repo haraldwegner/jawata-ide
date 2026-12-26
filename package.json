@@ -29,7 +29,7 @@
     "packages/*"
   ],
   "dependencies": {
-    "@jawata/layout": "0.0.0",
+    "jawata-ide-layout": "0.0.0",
     "@theia/bulk-edit": "1.78.1",
     "@theia/callhierarchy": "1.78.1",
     "@theia/collaboration": "1.78.1",

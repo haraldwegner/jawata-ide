@@ -8,7 +8,7 @@ import { appFailureBlock, electronLaunchArguments, pageChoice, shellFailureBlock
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
 import { layoutVerdict } from './layout-reads.mjs';
 
-// ---- Selectors and waits. Inferred from Theia's sources (side-panel-handler.ts); settled at the first window run. ----
+// ---- Selectors and waits. Read from Theia 1.78.1 lib/browser/shell/side-panel-handler.js (lines 92, 109, 137, 274) and tab-bars.js (lines 697-708, 1097); the icon chain is a descendant chain since the content node sits in a row and a container. ----
 const SEL = {
   shell: '#theia-app-shell',
 };
@@ -60,7 +60,7 @@ function readSide(side) {
     return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
   };
   const icons = Array.from(document.querySelectorAll(
-    `.lm-TabBar.theia-app-${side} > .lm-TabBar-content > .lm-TabBar-tab:not(.lm-mod-invisible) .lm-TabBar-tabIcon`,
+    `.lm-TabBar.theia-app-${side} .lm-TabBar-content > .lm-TabBar-tab:not(.lm-mod-invisible) .lm-TabBar-tabIcon`,
   )).map(rect);
   const bar = document.querySelector(`.lm-TabBar.theia-app-${side}`);
   const content = document.querySelector(`#theia-${side}-content-panel`);

@@ -64,3 +64,12 @@ test('layoutVerdict: a good reading gives one READ ok line per side; a stock rig
   assert.ok(bad.lines[1].startsWith('READ right: FAIL'), bad.lines[1]);
   assert.equal(bad.failed, true);
 });
+
+test('layoutVerdict: a left and a right side whose icons are a column give READ left and READ right FAIL lines with icons in a column, and failed is true', () => {
+  const column = [icon(0, 10), icon(0, 40), icon(0, 70)];
+  const side = { icons: column, bar: goodBar, panel: goodPanel, content: goodContent };
+  const verdict = layoutVerdict({ left: side, right: side });
+  assert.ok(verdict.lines[0].startsWith('READ left: FAIL icons in a column'), verdict.lines[0]);
+  assert.ok(verdict.lines[1].startsWith('READ right: FAIL icons in a column'), verdict.lines[1]);
+  assert.equal(verdict.failed, true);
+});
