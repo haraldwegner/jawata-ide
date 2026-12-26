@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appFailureBlock, electronLaunchArguments, pageChoice, shellFailureBlock } from './window-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
-import { tabsVerdict, formatConsoleLines, formatProbeLines } from './tabs-reads.mjs';
+import { tabsVerdict, formatConsoleLines, formatProbeLines, formatHandlerLine, formatMaximizedLine, formatDisplayLine, formatParentLines } from './tabs-reads.mjs';
 import { TOOLBAR_BUTTONS } from '../packages/jawata-panels/src/browser/toolbar-style.js';
 
 const SEL = {
@@ -74,6 +74,32 @@ function readButtons(ids) {
 function readMaximized(areaSelector) {
   const area = document.querySelector(areaSelector);
   return area === null ? null : area.classList.contains('theia-maximized');
+}
+
+// Runs in the page: the tag and id of the first editor tab and whether its ondblclick is a function, or null when there is no such tab.
+function readTabHandler(tabSelector) {
+  const tab = document.querySelector(tabSelector);
+  if (tab === null) return null;
+  return { target: tab.tagName.toLowerCase() + '#' + (tab.id || ''), ondblclick: typeof tab.ondblclick === 'function' ? 'function' : 'none' };
+}
+
+// Runs in the page: the tags of every element that carries the class theia-maximized, each as <tag>#<id>.<first class>.
+function readMaximizedTags() {
+  return Array.from(document.querySelectorAll('.theia-maximized'), (el) => el.tagName.toLowerCase() + '#' + (el.id || '') + '.' + ((el.classList && el.classList[0]) || ''));
+}
+
+// Runs in the page: the computed display of the div that is a direct child of body with inline position fixed and z-index 2000, or null when none is found.
+function readMaximizeDisplay() {
+  const el = Array.from(document.body.children).find((child) => child.tagName === 'DIV' && child.style.position === 'fixed' && child.style.zIndex === '2000');
+  return el === undefined ? null : getComputedStyle(el).display;
+}
+
+// Runs in the page: the <tag>#<id> of the parent of the element at the selector, or null when the element or its parent is not found.
+function readMainParent(areaSelector) {
+  const area = document.querySelector(areaSelector);
+  if (area === null || area.parentElement === null) return null;
+  const parent = area.parentElement;
+  return parent.tagName.toLowerCase() + '#' + (parent.id || '');
 }
 
 // Runs in the page: records every click and dblclick that reaches the document, in the capture phase, into window.__tabsProbe.
@@ -149,21 +175,32 @@ async function main() {
 
       const buttons = await page.evaluate(readButtons, TOOLBAR_BUTTONS);
       const before = await page.evaluate(readMaximized, SEL.area);
+      const parentBefore = await page.evaluate(readMainParent, SEL.area);
       const hasTab = (await page.$(SEL.tab)) !== null;
 
       let afterFirst = null;
       let afterSecond = null;
+      let handlerBefore = null;
+      let maximizedFirst = [];
+      let maximizedSecond = [];
+      let displayAfterFirst = null;
+      let parentAfterFirst = null;
       const events = [];
       if (hasTab) {
         await page.evaluate(installProbe);
+        handlerBefore = await page.evaluate(readTabHandler, SEL.tab);
         const box = await (await page.$(SEL.tab)).boundingBox();
         events.push({ type: 'point', detail: 0, target: await page.evaluate(describePoint, box.x + box.width / 2, box.y + box.height / 2) });
         await page.click(SEL.tab, { count: 2 });
         await sleep(WAIT.tabMs);
         afterFirst = await page.evaluate(readMaximized, SEL.area);
+        maximizedFirst = await page.evaluate(readMaximizedTags);
+        displayAfterFirst = await page.evaluate(readMaximizeDisplay);
+        parentAfterFirst = await page.evaluate(readMainParent, SEL.area);
         await page.click(SEL.tab, { count: 2 });
         await sleep(WAIT.tabMs);
         afterSecond = await page.evaluate(readMaximized, SEL.area);
+        maximizedSecond = await page.evaluate(readMaximizedTags);
         const probed = await page.evaluate(() => window.__tabsProbe);
         events.push(...probed);
       }
@@ -179,6 +216,11 @@ async function main() {
       for (const line of result.lines) console.log(line);
       if (result.failed) {
         for (const line of formatProbeLines(events)) console.log(line);
+        console.log(formatHandlerLine(handlerBefore));
+        console.log(formatMaximizedLine('first', maximizedFirst));
+        console.log(formatMaximizedLine('second', maximizedSecond));
+        console.log(formatDisplayLine(displayAfterFirst));
+        for (const line of formatParentLines(parentBefore, parentAfterFirst)) console.log(line);
         for (const line of formatConsoleLines(messages)) console.log(line);
       }
       try {

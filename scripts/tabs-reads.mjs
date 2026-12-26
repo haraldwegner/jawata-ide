@@ -48,3 +48,28 @@ export function formatProbeLines(events) {
     if (events.length === 0) return ['probe: no click or dblclick event reached the page'];
     return events.slice(0, 10).map((event) => `probe: ${event.type} detail=${event.detail} target=${event.target}`);
 }
+
+// The handler of the first editor tab for a FAIL: `tab handler: <tag>#<id> ondblclick=<function|none>`, or `tab handler: no tab`.
+export function formatHandlerLine(handler) {
+    if (handler === null || handler === undefined) return 'tab handler: no tab';
+    return `tab handler: ${handler.target} ondblclick=${handler.ondblclick}`;
+}
+
+// The elements that carry the class theia-maximized after the first or second double-click; `label` is `first` or `second`.
+export function formatMaximizedLine(label, tags) {
+    return `maximized elements after ${label} double-click: ${tags.length === 0 ? 'none' : tags.join(' ')}`;
+}
+
+// The computed display of the maximize div after the first double-click, or `no element` when it is not found.
+export function formatDisplayLine(display) {
+    if (display === null || display === undefined) return 'maximize display: no element';
+    return `maximize display: ${display}`;
+}
+
+// The parent of the main area before and after the first double-click: two lines, `none` where a parent is not found.
+export function formatParentLines(before, after) {
+    return [
+        `main area parent before: ${before === null || before === undefined ? 'none' : before}`,
+        `main area parent after: ${after === null || after === undefined ? 'none' : after}`,
+    ];
+}

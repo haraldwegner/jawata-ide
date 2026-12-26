@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MIN_BUTTON_PX, tabsVerdict, formatConsoleLines, formatProbeLines } from './tabs-reads.mjs';
+import { MIN_BUTTON_PX, tabsVerdict, formatConsoleLines, formatProbeLines, formatHandlerLine, formatMaximizedLine, formatDisplayLine, formatParentLines } from './tabs-reads.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -114,4 +114,56 @@ test('tabs-check.mjs listens to console and pageerror, prints the probe and cons
     }
     assert.equal(text.split('{ count: 2 }').length - 1, 2);
     assert.equal(text.includes('clickCount'), false);
+});
+
+test('formatHandlerLine of null gives tab handler: no tab', () => {
+    assert.equal(formatHandlerLine(null), 'tab handler: no tab');
+});
+
+test('formatHandlerLine of a function handler gives tab handler: li#shell-tab-getting.started.widget ondblclick=function', () => {
+    assert.equal(
+        formatHandlerLine({ target: 'li#shell-tab-getting.started.widget', ondblclick: 'function' }),
+        'tab handler: li#shell-tab-getting.started.widget ondblclick=function',
+    );
+});
+
+test('formatHandlerLine with ondblclick none ends with ondblclick=none', () => {
+    assert.ok(formatHandlerLine({ target: 'li#x', ondblclick: 'none' }).endsWith('ondblclick=none'));
+});
+
+test('formatMaximizedLine of first with no tags gives maximized elements after first double-click: none', () => {
+    assert.equal(formatMaximizedLine('first', []), 'maximized elements after first double-click: none');
+});
+
+test('formatMaximizedLine of second with two tags joins them with one space', () => {
+    assert.equal(
+        formatMaximizedLine('second', ['div#theia-main-content-panel.lm-DockPanel', 'div#.x']),
+        'maximized elements after second double-click: div#theia-main-content-panel.lm-DockPanel div#.x',
+    );
+});
+
+test('formatDisplayLine of null gives maximize display: no element, and of block gives maximize display: block', () => {
+    assert.equal(formatDisplayLine(null), 'maximize display: no element');
+    assert.equal(formatDisplayLine('block'), 'maximize display: block');
+});
+
+test('formatParentLines of null before and a parent after gives the two main area parent lines', () => {
+    assert.deepEqual(formatParentLines(null, 'div#theia-bottom-split-panel.lm-SplitPanel'), [
+        'main area parent before: none',
+        'main area parent after: div#theia-bottom-split-panel.lm-SplitPanel',
+    ]);
+});
+
+test('tabs-check.mjs names the four page readers and the four formatters of the FAIL lines', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const text = readFileSync(path.join(here, 'tabs-check.mjs'), 'utf8');
+    for (const name of ['readTabHandler', 'readMaximizedTags', 'readMaximizeDisplay', 'readMainParent', 'formatHandlerLine', 'formatMaximizedLine', 'formatDisplayLine', 'formatParentLines']) {
+        assert.ok(text.includes(name), `missing: ${name}`);
+    }
+});
+
+test("tabs-check.mjs quotes 'dblclick' exactly once, in the probe listener of installProbe", () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const text = readFileSync(path.join(here, 'tabs-check.mjs'), 'utf8');
+    assert.equal(text.split("'dblclick'").length - 1, 1);
 });
