@@ -3,12 +3,13 @@
 import { FORBIDDEN_PALETTE_LABELS } from './window-reads.mjs';
 
 // jawata's own view and command names that say agent without the word jawata: the two views, the menu entry and the focus command
-// the window generates for one of them (`<container>: Focus on <view> View`, the container any text without a colon). Whole-name match only.
+// the window generates for one of them. The focus command has the form `<container>: Focus on <view> View` (the container any text
+// without a colon) or the plain form `Focus on <view> View`, which is accepted only for a view of OWN_VIEWS. Whole-name match only.
 const OWN_NAMES = ['Agents and languages', 'Agents and languages…', 'Agent Control'];
 const OWN_VIEWS = ['Agents and languages', 'Agent Control', 'Chat'];
 function ownName(name) {
   if (OWN_NAMES.includes(name)) return true;
-  const focus = /^[^:]+: Focus on (.+) View$/.exec(name);
+  const focus = /^(?:[^:]+: )?Focus on (.+) View$/.exec(name);
   return focus !== null && OWN_VIEWS.includes(focus[1]);
 }
 

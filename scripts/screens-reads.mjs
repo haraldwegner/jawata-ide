@@ -92,7 +92,14 @@ function failureIn(name, text) {
   return null;
 }
 
-// screen-<name>: `seen` is {found, text}: found is whether the driver found the marker, text is the frame text it read.
+// The screens whose tab shows the React copy in packages/screens/src, not the Svelte file.
+const REACT_COPY = new Set(['memoryview', 'fieldview', 'seatsview', 'workflowview']);
+
+// The texts a tab shows while it has not loaded its content.
+const STUCK_TEXTS = ['Could not read', 'Loading seats', 'Loading the workflow', 'Loading settings'];
+
+// screen-<name>: `seen` is {found, text, areaText?}: found is whether the driver found the marker, text is the frame text it read,
+// areaText (optional) is the text of the page's main area for the active tab.
 export function screenReading(name, seen) {
   const screen = SCREENS.find((candidate) => candidate.name === name);
   if (screen === undefined) throw new Error(`no studio screen named ${name}`);
@@ -100,7 +107,13 @@ export function screenReading(name, seen) {
     if (NO_WAY_IN[name] !== undefined) return verdict(`screen-${name}`, NO_WAY_IN[name]);
     const where = screen.tab === null ? 'outside the tabs' : `on the ${screen.tab} tab`;
     const marker = screen.marker.text === undefined ? screen.marker.selector : `${screen.marker.selector} reading "${screen.marker.text}"`;
-    return verdict(`screen-${name}`, `${baseName(screen.file)}: ${marker} not found ${where}; read "${seen.text.slice(0, 80)}"`);
+    if (seen.areaText === undefined) {
+      return verdict(`screen-${name}`, `${baseName(screen.file)}: ${marker} not found ${where}; read "${seen.text.slice(0, 80)}"`);
+    }
+    const copy = REACT_COPY.has(name) ? 'React copy' : 'Svelte file';
+    return verdict(`screen-${name}`, `${baseName(screen.file)} (${copy}): ${marker} not found ${where}; the tab shows "${seen.areaText.slice(0, 120)}"`);
   }
+  const stuck = seen.areaText === undefined ? undefined : STUCK_TEXTS.find((candidate) => seen.areaText.includes(candidate));
+  if (stuck !== undefined) return verdict(`screen-${name}`, `the ${baseName(screen.file)} screen shows "${stuck}"`);
   return verdict(`screen-${name}`, failureIn(name, seen.text));
 }

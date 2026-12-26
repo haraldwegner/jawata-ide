@@ -122,3 +122,36 @@ test('no page reading names the point and lists the frame addresses it saw', () 
   assert.ok(noPageReading('app', []).endsWith('frames: (none)'));
   assert.equal(noPageReading('app', []).includes(': ok'), false);
 });
+
+test('a not-found Memory view with areaText names MemoryView, the React copy, the tab and the excerpt', () => {
+  const line = screenReading('memoryview', { found: false, text: 'Jawata Screens', areaText: 'Loading...' });
+  assert.match(line, /^READ screen-memoryview: FAIL MemoryView \(React copy\): .*not found on the Memory tab; the tab shows "Loading\.\.\."$/);
+});
+
+test('a not-found Memory view without areaText keeps the line the existing test expects', () => {
+  assert.equal(
+    screenReading('memoryview', { found: false, text: 'Jawata Screens' }),
+    'READ screen-memoryview: FAIL MemoryView: button reading "Back up now" not found on the Memory tab; read "Jawata Screens"',
+  );
+});
+
+test('a found marker with areaText holding Loading seats fails naming Loading seats', () => {
+  assert.match(
+    screenReading('seatsview', { found: true, text: 'Seats list', areaText: 'Loading seats' }),
+    /^READ screen-seatsview: FAIL .*Loading seats/,
+  );
+});
+
+test('a found marker with a clean areaText reads ok', () => {
+  assert.equal(
+    screenReading('memoryview', { found: true, text: 'a clean frame with 3 rows', areaText: '12 copies listed' }),
+    'READ screen-memoryview: ok',
+  );
+});
+
+test('a long areaText is cut to 120 characters in the not-found line', () => {
+  const long = 'x'.repeat(300);
+  const line = screenReading('memoryview', { found: false, text: '', areaText: long });
+  assert.ok(line.includes(`"${'x'.repeat(120)}"`), line);
+  assert.equal(line.includes('x'.repeat(121)), false);
+});

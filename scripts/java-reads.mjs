@@ -70,6 +70,13 @@ export function standInLauncherSource(nodePath) {
   return lines.join('\n') + '\n';
 }
 
+// java-language, first step: the editor tab labelled with the file name is open. A label is compared trimmed and whole;
+// a tab whose label only contains the name does not count. Answers null when the tab is open, the FAIL line otherwise.
+export function editorOpenReading({ tabLabels, fileName }) {
+  if (tabLabels.some((label) => label.trim() === fileName)) return null;
+  return `READ java-language: FAIL the editor tab "${fileName}" did not open, the editor tabs are ${JSON.stringify(tabLabels)}`;
+}
+
 // java-sprint-name: the explorer parts hold `Jawata Sprint Manager` and none holds `Jawata Project Manager`.
 export function sprintNameReading({ parts }) {
   if (parts.includes('Jawata Project Manager')) return verdict('java-sprint-name', 'the old name Jawata Project Manager is shown');

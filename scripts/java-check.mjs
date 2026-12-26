@@ -5,14 +5,15 @@
 // GUESSES, to be confirmed on the first run:
 //  - the engine marker: JAWATA_ENGINE_MARKER defaults to `jawata-mcp`, the file name of the stand-in language server launcher
 //    (a node script in the run's HOME/bin), not a real engine's command line; the stand-in's process line holds the marker.
-//  - the way Hello.java is opened: Ctrl+P quick open with the absolute path, then Enter.
+//  - the way Hello.java is opened: by a double-click on the explorer node, as the Ctrl+P with an absolute path left the
+//    quick-open box open (screenshot of the first rerun).
 //  - the status-bar language mode: the first status-bar item whose text is `Java` or `Plain Text`.
 //  - the view parts and explorer parts: the view-part headers of the page (the selector of ux-check.mjs).
 import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { javaServerSettings, javaViewReading, languageModeReading, noJdtlsReading, redhatRefusedReading, serverCountReading, sprintNameReading, standInLauncherSource } from './java-reads.mjs';
+import { editorOpenReading, javaServerSettings, javaViewReading, languageModeReading, noJdtlsReading, redhatRefusedReading, serverCountReading, sprintNameReading, standInLauncherSource } from './java-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -73,6 +74,35 @@ function javaFolder(root) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'Hello.java'), 'public class Hello {\n  public static void main(String[] args) {\n    System.out.println("hello");\n  }\n}\n');
   return dir;
+}
+
+// The centre of the first visible explorer node whose text is exactly the file name, or null.
+async function findExplorerNode(page, text) {
+  return page.evaluate((wanted) => {
+    for (const node of document.querySelectorAll('.theia-TreeNode')) {
+      if (node.textContent.trim() !== wanted) continue;
+      const r = node.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+    return null;
+  }, text);
+}
+
+// The trimmed text of every tab label in the main editor area.
+async function mainTabLabels(page) {
+  return page.$$eval('#theia-main-content-panel .lm-TabBar-tabLabel', (els) => els.map((e) => e.textContent.trim()));
+}
+
+// Polls the tab labels every 500 ms until the file name is among them or the timeout passes; returns the last list read.
+async function waitForTabLabel(page, fileName, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  let labels = await mainTabLabels(page);
+  while (!labels.includes(fileName) && Date.now() < until) {
+    await sleep(500);
+    labels = await mainTabLabels(page);
+  }
+  return labels;
 }
 
 async function main() {
@@ -144,19 +174,24 @@ async function main() {
     await page.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
     await sleep(WAIT.startMs);
 
-    // (3) open Hello.java: Ctrl+P, the absolute path, Enter (a guess, see the header).
-    await page.keyboard.down('Control');
-    await page.keyboard.press('KeyP');
-    await page.keyboard.up('Control');
-    await sleep(WAIT.settleMs);
-    await page.keyboard.type(join(opened, 'Hello.java'));
-    await page.keyboard.press('Enter');
-    await sleep(WAIT.docMs);
+    // (3) open Hello.java: double-click its node in the explorer, then wait for its editor tab.
+    let node = null;
+    const nodeUntil = Date.now() + WAIT.docMs;
+    while (node === null && Date.now() < nodeUntil) {
+      node = await findExplorerNode(page, 'Hello.java');
+      if (node === null) await sleep(500);
+    }
+    if (node !== null) await page.mouse.click(node.x, node.y, { clickCount: 2 });
+    const tabLabels = await waitForTabLabel(page, 'Hello.java', WAIT.docMs);
+    await sleep(2000);
+    const statusAfter = await page.$$eval(STATUS_ITEM_SELECTOR, (els) => els.map((e) => e.textContent.trim()));
+    console.log(`DIAG status-bar-after-open: ${JSON.stringify(statusAfter)}`);
 
     const results = [];
     await point(results, 'java-language', async () => {
-      const items = await page.$$eval(STATUS_ITEM_SELECTOR, (els) => els.map((e) => e.textContent.trim()));
-      return languageModeReading({ mode: items.find((t) => t === 'Java' || t === 'Plain Text') ?? '' });
+      const opening = editorOpenReading({ tabLabels, fileName: 'Hello.java' });
+      if (opening !== null) return opening;
+      return languageModeReading({ mode: statusAfter.find((t) => t === 'Java' || t === 'Plain Text') ?? '' });
     });
     await point(results, 'java-view', async () => {
       const parts = await page.$$eval(PART_HEADER_SELECTOR, (els) => els.map((e) => e.textContent.trim()));
@@ -179,7 +214,6 @@ async function main() {
     try {
       const statusItems = await page.$$eval(STATUS_ITEM_SELECTOR, (els) => els.map((e) => e.textContent.trim()));
       console.log(`DIAG status-bar: ${JSON.stringify(statusItems)}`);
-      const tabLabels = await page.$$eval('.lm-TabBar-tabLabel', (els) => els.map((e) => e.textContent.trim()));
       console.log(`DIAG editor-tabs: ${JSON.stringify(tabLabels)}`);
       await page.screenshot({ path: join(SHOTS, 'java-check.png') });
     } catch {

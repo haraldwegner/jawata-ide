@@ -14,6 +14,7 @@ import {
   sprintNameReading,
   javaServerSettings,
   standInLauncherSource,
+  editorOpenReading,
 } from './java-reads.mjs';
 
 test('java-language: Plain Text fails and Java passes', () => {
@@ -60,6 +61,31 @@ test('java-sprint-name: only Jawata Project Manager fails', () => {
   assert.equal(
     sprintNameReading({ parts: ['Jawata Sprint Manager'] }),
     'READ java-sprint-name: ok',
+  );
+});
+
+test('editorOpenReading: a missing Hello.java tab fails naming the tabs it has', () => {
+  assert.equal(
+    editorOpenReading({ tabLabels: ['Welcome'], fileName: 'Hello.java' }),
+    'READ java-language: FAIL the editor tab "Hello.java" did not open, the editor tabs are ["Welcome"]',
+  );
+});
+
+test('editorOpenReading: a tab labelled Hello.java with spaces around it is found, so it answers null', () => {
+  assert.equal(editorOpenReading({ tabLabels: ['Welcome', ' Hello.java '], fileName: 'Hello.java' }), null);
+});
+
+test('editorOpenReading: no tabs at all fails with an empty tab list', () => {
+  assert.equal(
+    editorOpenReading({ tabLabels: [], fileName: 'Hello.java' }),
+    'READ java-language: FAIL the editor tab "Hello.java" did not open, the editor tabs are []',
+  );
+});
+
+test('editorOpenReading: a tab only containing the name, like Hello.java.bak, is not the file (no substring match)', () => {
+  assert.equal(
+    editorOpenReading({ tabLabels: ['Hello.java.bak'], fileName: 'Hello.java' }),
+    'READ java-language: FAIL the editor tab "Hello.java" did not open, the editor tabs are ["Hello.java.bak"]',
   );
 });
 

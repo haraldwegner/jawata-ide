@@ -94,3 +94,30 @@ test('ai-chat-jawata: a jawata chat tab with blank frame text fails with the emp
 test('ai-chat-jawata: a jawata chat tab with frame text Connect an agent reads ok', () => {
   assert.equal(chatReading({ tabTitles: ['Explorer', 'jawata chat'], frameText: 'Connect an agent' }), 'READ ai-chat-jawata: ok');
 });
+
+test('ai-palette: the plain focus form of jawata own views passes, other plain focus forms fail naming them', () => {
+  const clean = ['Preferences: Open Settings (UI)'];
+  assert.equal(
+    aiPaletteReading({ queryAi: [], queryAgent: ['Focus on Agents and languages View', 'Focus on Agent Control View'], control: clean }),
+    'READ ai-palette: ok',
+  );
+  assert.match(
+    aiPaletteReading({ queryAi: [], queryAgent: ['Focus on Agent Configuration View'], control: clean }),
+    /^READ ai-palette: FAIL .*Focus on Agent Configuration View/,
+  );
+  assert.match(
+    aiPaletteReading({ queryAi: [], queryAgent: ['Focus on Agents View'], control: clean }),
+    /^READ ai-palette: FAIL .*Focus on Agents View/,
+  );
+  assert.match(
+    aiPaletteReading({ queryAi: [], queryAgent: ['Focus on Agents and languages View extra'], control: clean }),
+    /^READ ai-palette: FAIL .*Focus on Agents and languages View extra/,
+  );
+});
+
+test('ai-palette: the container focus form of Agent Control still passes', () => {
+  assert.equal(
+    aiPaletteReading({ queryAi: [], queryAgent: ['Agent Control: Focus on Agent Control View'], control: ['Preferences: Open Settings (UI)'] }),
+    'READ ai-palette: ok',
+  );
+});

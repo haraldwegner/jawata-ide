@@ -19,7 +19,7 @@
 //    starts or stops anything.
 //  - the debug port 9347 and the app launch by the built electron binary, as ai-check.mjs does.
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS, SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY, noPageReading, screenEmptyReading, screenErrorReading, screenReading, screenTabsReading } from './screens-reads.mjs';
@@ -36,10 +36,30 @@ const DEBUG_PORT = 9347;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, loadMs: 8000 };
 const TAB_SELECTOR = 'button.tab';
 const ACTIVE_CLASS = 'active';
 const TEXT_FIELD = 'input[type=text], input[type=search], input[type=url], input[type=email], input[type=number], input[type=password], input[type=tel], input:not([type]), textarea';
+const STAND_IN = join(ROOT, 'scripts', 'screens-standin.mjs');
+
+/** The app's settings for this run: the stand-in as the studio's chat program with its handoff folder, and the Screens view on. */
+function screensSettings(handoffDir) {
+  return { jawataChat: { studio: { command: process.execPath, args: [STAND_IN, handoffDir, 'none'], handoffDir }, screens: true } };
+}
+
+/** Sends SIGTERM to the pid in the stand-in's pid file, only when the file exists and that pid answers kill(pid, 0); no other process. */
+function stopStandIn(handoffDir) {
+  const pidFile = join(handoffDir, 'stand-in.pid');
+  if (!existsSync(pidFile)) return;
+  const pid = Number.parseInt(readFileSync(pidFile, 'utf8').trim(), 10);
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return;
+  }
+  process.kill(pid, 'SIGTERM');
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -67,12 +87,27 @@ async function markerFound(frame, marker) {
   return frame.$$eval(marker.selector, (elements, text) => elements.some((element) => text === null || element.textContent.includes(text)), marker.text ?? null);
 }
 
+/** The innerText of the active area (section.dashboard-main) in the frame; empty when the frame has no such area. */
+async function activeAreaText(frame) {
+  return frame.evaluate(() => document.querySelector('section.dashboard-main')?.innerText ?? '');
+}
+
+/** Polls until the active area's text no longer contains `Loading`, up to WAIT.loadMs; returns when it does or the time is out. */
+async function waitForLoaded(frame) {
+  const until = Date.now() + WAIT.loadMs;
+  while (Date.now() < until) {
+    if (!(await activeAreaText(frame)).includes('Loading')) return;
+    await sleep(WAIT.pollMs);
+  }
+}
+
 async function clickTab(frame, labels, tabName) {
   const index = labels.indexOf(tabName);
   if (index === -1) throw new Error(`no tab named ${tabName}; the tabs are ${JSON.stringify(labels)}`);
   const buttons = await frame.$$(TAB_SELECTOR);
   await buttons[index].click();
   await sleep(WAIT.settleMs);
+  await waitForLoaded(frame);
 }
 
 /** The first button of the frame whose trimmed text and disabled state satisfy the test, or null. */
@@ -87,13 +122,22 @@ async function buttonWhere(frame, test) {
 
 async function readContextMenu(page, frame, labels) {
   await clickTab(frame, labels, 'Dashboard');
-  let found = false;
+  // The first visible and enabled text field (not disabled, not readonly): a disabled field gets no context menu.
+  let visible = 0;
+  let enabled = 0;
+  let target = null;
   for (const field of await frame.$$(TEXT_FIELD)) {
-    if (await field.boundingBox()) {
-      await field.click({ button: 'right' });
-      found = (await frame.waitForSelector('.context-menu[role=menu]', { timeout: 3000 }).catch(() => null)) !== null;
-      break;
-    }
+    if (!(await field.boundingBox())) continue;
+    visible += 1;
+    if (!(await field.evaluate((element) => !element.disabled && !element.readOnly))) continue;
+    enabled += 1;
+    if (target === null) target = field;
+  }
+  console.log(`DIAG contextmenu-fields ${visible} ${enabled}`);
+  let found = false;
+  if (target !== null) {
+    await target.click({ button: 'right' });
+    found = (await frame.waitForSelector('.context-menu[role=menu]', { timeout: 3000 }).catch(() => null)) !== null;
   }
   const text = await frameText(frame);
   await page.keyboard.press('Escape');
@@ -141,7 +185,7 @@ async function readScreen(screen, page, frame, labels) {
   const found = screen.name === 'app'
     ? (await frame.$$(`nav.nav-tabs ${TAB_SELECTOR}`)).length === 8
     : await markerFound(frame, screen.marker);
-  return screenReading(screen.name, { found, text: await frameText(frame) });
+  return screenReading(screen.name, { found, text: await frameText(frame), areaText: await activeAreaText(frame) });
 }
 
 /** The frame holding the Screens tab bar, searched every poll until the timeout; null when none holds it in time. */
@@ -185,16 +229,26 @@ async function main() {
   let ended = null;
   let logFd = null;
   let browser = null;
+  let handoffDir = null;
   let code = 1;
   try {
     // (a) the app environment: HOME at the run's home, PATH at one stand-in folder; a real agent program on it is refused.
     const standIn = makeStandInPath(folders.home);
     assertNoRealAgent(standIn, standIn);
-    const env = uxLaunchEnvironment(process.env, { home: folders.home, standIn });
+    // The run's own folders under the run's home: the handoff folder the stand-in writes into, and the scratch folder the window opens.
+    handoffDir = join(folders.home, 'handoff');
+    const scratch = join(folders.home, 'scratch-folder');
+    mkdirSync(handoffDir, { recursive: true });
+    mkdirSync(scratch, { recursive: true });
+    // The app's settings in the run's own .theia folder, read through THEIA_CONFIG_DIR before the app starts.
+    const configDir = join(folders.home, '.theia');
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify(screensSettings(handoffDir)));
+    const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
 
-    // The app, with the debug port and the run's own profile; its output goes into the log file, not to this console.
+    // The app, with the debug port and the run's own profile and scratch folder; its output goes into the log file, not to this console.
     logFd = openSync(APP_LOG, 'w');
-    child = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, null), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
+    child = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, scratch), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
     closeSync(logFd);
     logFd = null;
     child.on('exit', (exitCode, signal) => { ended = { code: exitCode, signal }; });
@@ -288,6 +342,8 @@ async function main() {
     if (browser !== null) await browser.disconnect();
     // (e) the app ends (SIGTERM, then SIGKILL after the wait) before its run folders are removed.
     if (child !== null) await stopApp(child, () => ended !== null);
+    // (b) the stand-in ends by its pid file, only that pid, and only when it answers; the run folders go after it.
+    if (handoffDir !== null) stopStandIn(handoffDir);
     removeRunFolders(folders);
   }
   return code;
