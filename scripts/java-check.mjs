@@ -14,8 +14,8 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { editorOpenReading, javaServerSettings, javaViewReading, languageModeReading, noJdtlsReading, redhatRefusedReading, serverCountReading, sprintNameReading, standInLauncherSource } from './java-reads.mjs';
-import { uxLaunchEnvironment } from './ux-reads.mjs';
-import { commentsLaunchArguments } from './comments-reads.mjs';
+import { uxLaunchEnvironment, menuItemIn } from './ux-reads.mjs';
+import { commentsLaunchArguments, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
 import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 import { appFailureBlock, deployedPlugins, pageChoice, shellFailureBlock } from './window-reads.mjs';
@@ -26,7 +26,7 @@ const DEBUG_PORT = 9347;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, settleMs: 500, startMs: 3000, docMs: 15000 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, settleMs: 500, startMs: 3000, docMs: 15000, dialogMs: 1500 };
 const PART_HEADER_SELECTOR = '.theia-view-container-part-header';
 const STATUS_ITEM_SELECTOR = '#theia-statusBar .element';
 const ENGINE_MARKER = process.env.JAWATA_ENGINE_MARKER || 'jawata-mcp';
@@ -76,17 +76,68 @@ function javaFolder(root) {
   return dir;
 }
 
-// The centre of the first visible explorer node whose text is exactly the file name, or null.
-async function findExplorerNode(page, text) {
-  return page.evaluate((wanted) => {
-    for (const node of document.querySelectorAll('.theia-TreeNode')) {
-      if (node.textContent.trim() !== wanted) continue;
-      const r = node.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) continue;
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+// The boxes of the menu items and the mouse click at a box's centre: the Lumino menu reacts to the mouse, not to a key (as ux-check.mjs).
+const boxesOf = (page, selector) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => {
+  const b = e.getBoundingClientRect();
+  return { text: (e.innerText || e.textContent || '').trim(), x: b.x, y: b.y, width: b.width, height: b.height };
+}), selector);
+const clickBox = (page, box) => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+// Opens a file through File > Open File in the in-app Open pop-up, the way ux-check.mjs's ux-markdown point does. A step that does not
+// finish throws an error naming it.
+async function openFileThroughPopUp(page, filePath) {
+  const waitStep = async (check, step) => {
+    const until = Date.now() + WAIT.docMs;
+    while (Date.now() < until) {
+      if (await check()) return;
+      await sleep(WAIT.settleMs);
     }
-    return null;
-  }, text);
+    throw new Error(`the Open File step did not finish: ${step}`);
+  };
+  const fileItem = menuItemIn(await boxesOf(page, '.lm-MenuBar-item'), 'File');
+  if (fileItem === null) throw new Error('the menu bar has no File item');
+  await clickBox(page, fileItem);
+  await sleep(WAIT.settleMs);
+  const openItem = menuItemIn(await boxesOf(page, '.lm-Menu-item'), 'Open File');
+  if (openItem === null) throw new Error('the File menu has no Open File item');
+  await clickBox(page, openItem);
+  await sleep(WAIT.dialogMs);
+  await waitStep(async () => {
+    const modals = await readDialogs(page);
+    const action = dialogAction(modals);
+    if (action === 'toggle') {
+      await page.click('.theia-LocationInputToggle');
+      await sleep(WAIT.settleMs);
+      return false;
+    }
+    if (action === 'type') {
+      await page.focus(pathFieldIn(modals));
+      return true;
+    }
+    return false;
+  }, 'the Open pop-up path field');
+  const dialogFolder = dialogPathParts(filePath).folder;
+  const dialogName = dialogPathParts(filePath).name;
+  await page.keyboard.down('Control');
+  await page.keyboard.press('a');
+  await page.keyboard.up('Control');
+  await page.keyboard.type(dialogFolder);
+  await sleep(WAIT.settleMs);
+  await page.keyboard.press('Enter');
+  await sleep(WAIT.dialogMs);
+  let row = null;
+  await waitStep(async () => {
+    row = treeRowIn(await readDialogRows(page), dialogName);
+    return row !== null;
+  }, 'the file row of Hello.java in the Open pop-up');
+  await page.mouse.click(row.x, row.y);
+  let accept = null;
+  await waitStep(async () => {
+    accept = acceptButtonIn(await readDialogButtons(page));
+    return accept !== null;
+  }, 'the Open button of the Open pop-up');
+  await page.mouse.click(accept.x, accept.y);
+  await waitStep(async () => dialogClosed(await readDialogs(page)), 'the Open pop-up to close');
 }
 
 // The trimmed text of every tab label in the main editor area.
@@ -174,14 +225,13 @@ async function main() {
     await page.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
     await sleep(WAIT.startMs);
 
-    // (3) open Hello.java: double-click its node in the explorer, then wait for its editor tab.
-    let node = null;
-    const nodeUntil = Date.now() + WAIT.docMs;
-    while (node === null && Date.now() < nodeUntil) {
-      node = await findExplorerNode(page, 'Hello.java');
-      if (node === null) await sleep(500);
+    // (3) open Hello.java through File > Open File; a failed step is the java-language point's FAIL line. Then wait for its editor tab.
+    let openError = null;
+    try {
+      await openFileThroughPopUp(page, join(opened, 'Hello.java'));
+    } catch (error) {
+      openError = error;
     }
-    if (node !== null) await page.mouse.click(node.x, node.y, { clickCount: 2 });
     const tabLabels = await waitForTabLabel(page, 'Hello.java', WAIT.docMs);
     await sleep(2000);
     const statusAfter = await page.$$eval(STATUS_ITEM_SELECTOR, (els) => els.map((e) => e.textContent.trim()));
@@ -189,6 +239,7 @@ async function main() {
 
     const results = [];
     await point(results, 'java-language', async () => {
+      if (openError !== null) throw openError;
       const opening = editorOpenReading({ tabLabels, fileName: 'Hello.java' });
       if (opening !== null) return opening;
       return languageModeReading({ mode: statusAfter.find((t) => t === 'Java' || t === 'Plain Text') ?? '' });

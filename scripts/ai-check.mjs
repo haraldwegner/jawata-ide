@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { aiViewReading, aiSettingsReading, aiMenusReading, aiPaletteReading, chatReading } from './ai-reads.mjs';
+import { aiViewReading, aiSettingsReading, aiMenusReading, aiPaletteReading, chatReading, ownNamesFromManifest } from './ai-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -20,6 +20,7 @@ const APP_LOG = join(SHOTS, 'ai-app.log');
 const DEBUG_PORT = 9347;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const MANIFEST = join(ROOT, 'plugins', 'jawata-chat', 'extension', 'package.json');
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const WAIT = { debugPortMs: 120000, shellMs: 120000, settleMs: 500, startMs: 3000 };
 const CONTROL_QUERY = 'Preferences: Open Settings (UI)';
@@ -55,6 +56,15 @@ async function main() {
   if (!existsSync(ELECTRON)) {
     console.log(`ai check: no Electron binary at ${ELECTRON}; run npm install first`);
     return 2;
+  }
+
+  // The names jawata's own chat contributes, read from its manifest before the app starts; an unreadable manifest stops the check here.
+  let ownNames;
+  try {
+    ownNames = ownNamesFromManifest(JSON.parse(readFileSync(MANIFEST, 'utf8')));
+  } catch (error) {
+    console.log(`ai check: cannot read the chat manifest at ${MANIFEST}: ${error.message}`);
+    return 1;
   }
 
   const folders = makeRunFolders('/tmp');
@@ -120,7 +130,7 @@ async function main() {
       await pressKey('Escape');
       const sideBarParts = await page.evaluate(() => [...document.querySelectorAll('.theia-view-container-part-header')]
         .map((e) => e.textContent.trim()));
-      return aiViewReading({ viewMenuEntries, sideBarParts });
+      return aiViewReading({ viewMenuEntries, sideBarParts, ownNames });
     });
 
     // ai-settings: the Settings editor opened by its command, then a search for `agent` and for `ai`; the rows answer {id, label} (inferred).
@@ -139,7 +149,7 @@ async function main() {
       };
       const rowsForAgent = await rowsFor('agent');
       const rowsForAi = await rowsFor('ai');
-      return aiSettingsReading({ rowsForAgent, rowsForAi });
+      return aiSettingsReading({ rowsForAgent, rowsForAi, ownNames });
     });
 
     // ai-menus: every menu of the menu bar, its entries read after a click (inferred selectors).
@@ -155,7 +165,7 @@ async function main() {
         menus.push({ menu: title, entries });
         await pressKey('Escape');
       }
-      return aiMenusReading({ menus });
+      return aiMenusReading({ menus, ownNames });
     });
 
     // ai-palette: the queries AI and agent, and the control query for a command that exists; the palette is read as a list of labels.
@@ -163,7 +173,7 @@ async function main() {
       const queryAi = await paletteResults('AI');
       const queryAgent = await paletteResults('agent');
       const control = await paletteResults(CONTROL_QUERY);
-      return aiPaletteReading({ queryAi, queryAgent, control });
+      return aiPaletteReading({ queryAi, queryAgent, control, ownNames });
     });
 
     // ai-chat-jawata: the side-bar tab titles, then the jawata chat tab is clicked, and the chat is read from the text of the frames of the page:

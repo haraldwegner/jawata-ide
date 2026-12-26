@@ -134,8 +134,8 @@ export function startEngine({ key, answers }) {
 }
 
 /**
- * The answers of the twelve calls the screens page makes, keyed by call name. Door calls: resolutionStatus, workflowView,
- * engineVersions, getDashboard, updateSettings. Engine calls: knowledgeStatus, experienceVerb, fieldStatus, seatsView,
+ * The answers of the thirteen calls the screens page makes, keyed by call name. Door calls: resolutionStatus, workflowView,
+ * engineVersions, getDashboard, updateSettings, editorUpdatePrompts. Engine calls: knowledgeStatus, experienceVerb, fieldStatus, seatsView,
  * brainsStatus, conversationBrains, conversationModels. Pure: it writes nothing.
  * @param handoffDir the handoff folder, used only to name a project path inside it
  */
@@ -208,10 +208,32 @@ export function answersFor(handoffDir) {
       workspace: 'standin-workspace', url: '', reachable: true, projects: [], projectCount: 0, healthy: true, warning: null, error: null,
     },
     workflowView: { rows: [workflowRow], places: ['standin-root'], refusals: [], errors: [], nothingDeployed: false },
-    engineVersions: [],
+    // EngineBar.svelte draws its footer from engineBar.ts: one row with a version is enough (the version is the stand-in's own).
+    engineVersions: [{ workspace: 'standin-workspace', version: 'standin-version', startedAt: null }],
+    // EditorUpdatePrompt.svelte draws .editor-card for the first open prompt (editorPrompt.ts nextPrompt): one open question. The stand-in
+    // never answers it (no answerEditorUpdate), so the driver can read the card but never press its buttons.
+    editorUpdatePrompts: [{
+      id: 'standin-editor',
+      workspace: 'standin-workspace',
+      existing: ['standin-existing-project'],
+      missing: ['standin-missing-project'],
+      elsewhere: [],
+      folders: ['standin-folder'],
+    }],
     // Engine
     knowledgeStatus: {
-      workspace: 'standin-workspace', url: '', reachable: true, stats: null, error: null,
+      workspace: 'standin-workspace',
+      url: '',
+      reachable: true,
+      error: null,
+      mode: 'memory',
+      stats: {
+        total: 0,
+        store: { file: 'standin-store', bytes: 0 },
+        by_lane: {},
+        catalogue: { byNamespace: {}, cures: { declared: 0, unresolved: 0 } },
+        describing: { describedPerBundle: {}, lostBookkeepingWrites: 0, describedAreas: [] },
+      },
     },
     experienceVerb: [],
     fieldStatus: {
@@ -224,7 +246,8 @@ export function answersFor(handoffDir) {
       badge: 0,
       canary: [],
       canaryHealth: {},
-      store: {},
+      store: { health: 'unknown', millis: 0 },
+      pile: { shapes: [], silenced: false },
       recall: {},
     },
     seatsView: {
@@ -241,6 +264,22 @@ export function answersFor(handoffDir) {
     brainsStatus: [],
     conversationBrains: [],
     conversationModels: [],
+  };
+}
+
+/**
+ * The six names the door answers: the five the screens page reads from the manager and the editor-update question. Nothing else:
+ * no answer for a write call (answerEditorUpdate or any other) is ever given.
+ * @param answers the map answersFor returns
+ */
+export function doorAnswersOf(answers) {
+  return {
+    getDashboard: answers.getDashboard,
+    updateSettings: answers.updateSettings,
+    resolutionStatus: answers.resolutionStatus,
+    workflowView: answers.workflowView,
+    engineVersions: answers.engineVersions,
+    editorUpdatePrompts: answers.editorUpdatePrompts,
   };
 }
 
@@ -266,7 +305,7 @@ async function main(argv) {
   const answers = answersFor(handoffDir);
   const doorKey = randomBytes(24).toString('hex');
   const engineKey = randomBytes(24).toString('hex');
-  const door = await startDoor({ key: doorKey, answers: { getDashboard: answers.getDashboard, updateSettings: answers.updateSettings, resolutionStatus: answers.resolutionStatus, workflowView: answers.workflowView, engineVersions: answers.engineVersions } });
+  const door = await startDoor({ key: doorKey, answers: doorAnswersOf(answers) });
   const engine = await startEngine({ key: engineKey, answers: { knowledgeStatus: answers.knowledgeStatus, experienceVerb: answers.experienceVerb, fieldStatus: answers.fieldStatus, seatsView: answers.seatsView, brainsStatus: answers.brainsStatus, conversationBrains: answers.conversationBrains, conversationModels: answers.conversationModels } });
   writeFileSync(join(handoffDir, 'studio-door.json'), JSON.stringify({ url: door.url, key: doorKey }));
   writeFileSync(join(handoffDir, `${handoffId(folders)}.json`), JSON.stringify({

@@ -1,6 +1,6 @@
 // Tests the pure readers of the Java window check on sample values; no window, no process is started.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -116,6 +116,15 @@ test('javaServerSettings names the launcher as the server command with the --lsp
 
 test('standInLauncherSource starts with a shebang naming the node path, then a newline', () => {
   assert.ok(standInLauncherSource('/usr/bin/node').startsWith('#!/usr/bin/node\n'));
+});
+
+test('scripts/java-check.mjs opens Hello.java through File > Open File with the pop-up helpers, not by a double-click', () => {
+  const text = readFileSync(new URL('./java-check.mjs', import.meta.url), 'utf8');
+  for (const name of ['Open File', '.theia-LocationInputToggle', 'page.focus(', 'treeRowIn', 'acceptButtonIn', 'dialogClosed', 'DIAG editor-tabs']) {
+    assert.ok(text.includes(name), `the driver does not contain ${name}`);
+  }
+  assert.ok(!text.includes('clickCount'), 'the driver still double-clicks with clickCount');
+  assert.ok(!text.includes('findExplorerNode'), 'the driver still finds the explorer node to double-click');
 });
 
 test('the stand-in launcher answers initialize with a result, stays running while its input is open, and exits 0 when it ends', async () => {
