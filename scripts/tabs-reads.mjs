@@ -73,3 +73,19 @@ export function formatParentLines(before, after) {
         `main area parent after: ${after === null || after === undefined ? 'none' : after}`,
     ];
 }
+
+// One reading per element that matches the area selector: null when there are none, true when any element carries the class.
+export function maximizedFrom(flags) {
+    if (flags.length === 0) return null;
+    return flags.some((flag) => flag === true);
+}
+
+// The three readings of the maximize check as one line; String() prints null and undefined as they are.
+export function formatReadingsLine(before, afterFirst, afterSecond) {
+    return `readings: before=${String(before)} afterFirst=${String(afterFirst)} afterSecond=${String(afterSecond)}`;
+}
+
+// The number of elements that match the area selector, as one line.
+export function formatAreaMatchesLine(count) {
+    return `area matches: ${String(count)}`;
+}

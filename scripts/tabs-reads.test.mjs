@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MIN_BUTTON_PX, tabsVerdict, formatConsoleLines, formatProbeLines, formatHandlerLine, formatMaximizedLine, formatDisplayLine, formatParentLines } from './tabs-reads.mjs';
+import { MIN_BUTTON_PX, tabsVerdict, formatConsoleLines, formatProbeLines, formatHandlerLine, formatMaximizedLine, formatDisplayLine, formatParentLines, maximizedFrom, formatReadingsLine, formatAreaMatchesLine } from './tabs-reads.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -166,4 +166,60 @@ test("tabs-check.mjs quotes 'dblclick' exactly once, in the probe listener of in
     const here = path.dirname(fileURLToPath(import.meta.url));
     const text = readFileSync(path.join(here, 'tabs-check.mjs'), 'utf8');
     assert.equal(text.split("'dblclick'").length - 1, 1);
+});
+
+test('maximizedFrom of an empty list is null', () => {
+    assert.equal(maximizedFrom([]), null);
+});
+
+test('maximizedFrom of one false is false, of one true is true', () => {
+    assert.equal(maximizedFrom([false]), false);
+    assert.equal(maximizedFrom([true]), true);
+});
+
+test('maximizedFrom of two elements, the second maximized, is true: two elements share the id', () => {
+    assert.equal(maximizedFrom([false, true]), true);
+});
+
+test('maximizedFrom of two false elements is false', () => {
+    assert.equal(maximizedFrom([false, false]), false);
+});
+
+test('formatReadingsLine of false, true, false gives the readings line', () => {
+    assert.equal(formatReadingsLine(false, true, false), 'readings: before=false afterFirst=true afterSecond=false');
+});
+
+test('formatReadingsLine of false, null, undefined prints null and undefined', () => {
+    assert.equal(formatReadingsLine(false, null, undefined), 'readings: before=false afterFirst=null afterSecond=undefined');
+});
+
+test('formatAreaMatchesLine of 2 gives area matches: 2', () => {
+    assert.equal(formatAreaMatchesLine(2), 'area matches: 2');
+});
+
+test('tabsVerdict with the window run case judged from the flags gives four ok lines', () => {
+    const v = tabsVerdict({
+        back: { width: 28, height: 28 },
+        forward: { width: 28, height: 28 },
+        before: maximizedFrom([false]),
+        afterFirst: maximizedFrom([false, true]),
+        afterSecond: maximizedFrom([false]),
+    });
+    assert.deepEqual(v.lines, [
+        'READ back button: ok',
+        'READ forward button: ok',
+        'READ maximize: ok',
+        'READ restore: ok',
+    ]);
+    assert.equal(v.failed, false);
+});
+
+test('tabs-check.mjs reads the flags of every area match and prints the readings and the match count before the FAIL block', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const text = readFileSync(path.join(here, 'tabs-check.mjs'), 'utf8');
+    for (const name of ['readMaximizedFlags', 'maximizedFrom(', 'formatReadingsLine(', 'formatAreaMatchesLine(']) {
+        assert.ok(text.includes(name), `missing: ${name}`);
+    }
+    assert.equal(text.includes('function readMaximized('), false);
+    assert.ok(text.indexOf('formatReadingsLine(') < text.indexOf('if (result.failed)'));
 });

@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appFailureBlock, electronLaunchArguments, pageChoice, shellFailureBlock } from './window-reads.mjs';
 import { makeRunFolders, removeRunFolders } from './window-profile.mjs';
-import { tabsVerdict, formatConsoleLines, formatProbeLines, formatHandlerLine, formatMaximizedLine, formatDisplayLine, formatParentLines } from './tabs-reads.mjs';
+import { tabsVerdict, formatConsoleLines, formatProbeLines, formatHandlerLine, formatMaximizedLine, formatDisplayLine, formatParentLines, maximizedFrom, formatReadingsLine, formatAreaMatchesLine } from './tabs-reads.mjs';
 import { TOOLBAR_BUTTONS } from '../packages/jawata-panels/src/browser/toolbar-style.js';
 
 const SEL = {
@@ -70,10 +70,9 @@ function readButtons(ids) {
   }));
 }
 
-// Runs in the page: whether the editor area carries the class theia-maximized, or null when the area is not found.
-function readMaximized(areaSelector) {
-  const area = document.querySelector(areaSelector);
-  return area === null ? null : area.classList.contains('theia-maximized');
+// Runs in the page: one flag per element that matches the area selector, true when that element carries the class theia-maximized.
+function readMaximizedFlags(areaSelector) {
+  return Array.from(document.querySelectorAll(areaSelector), (el) => el.classList.contains('theia-maximized'));
 }
 
 // Runs in the page: the tag and id of the first editor tab and whether its ondblclick is a function, or null when there is no such tab.
@@ -174,7 +173,9 @@ async function main() {
       await sleep(WAIT.layoutMs);
 
       const buttons = await page.evaluate(readButtons, TOOLBAR_BUTTONS);
-      const before = await page.evaluate(readMaximized, SEL.area);
+      const beforeFlags = await page.evaluate(readMaximizedFlags, SEL.area);
+      const before = maximizedFrom(beforeFlags);
+      let matchCount = beforeFlags.length;
       const parentBefore = await page.evaluate(readMainParent, SEL.area);
       const hasTab = (await page.$(SEL.tab)) !== null;
 
@@ -193,13 +194,15 @@ async function main() {
         events.push({ type: 'point', detail: 0, target: await page.evaluate(describePoint, box.x + box.width / 2, box.y + box.height / 2) });
         await page.click(SEL.tab, { count: 2 });
         await sleep(WAIT.tabMs);
-        afterFirst = await page.evaluate(readMaximized, SEL.area);
+        const afterFirstFlags = await page.evaluate(readMaximizedFlags, SEL.area);
+        afterFirst = maximizedFrom(afterFirstFlags);
+        matchCount = afterFirstFlags.length;
         maximizedFirst = await page.evaluate(readMaximizedTags);
         displayAfterFirst = await page.evaluate(readMaximizeDisplay);
         parentAfterFirst = await page.evaluate(readMainParent, SEL.area);
         await page.click(SEL.tab, { count: 2 });
         await sleep(WAIT.tabMs);
-        afterSecond = await page.evaluate(readMaximized, SEL.area);
+        afterSecond = maximizedFrom(await page.evaluate(readMaximizedFlags, SEL.area));
         maximizedSecond = await page.evaluate(readMaximizedTags);
         const probed = await page.evaluate(() => window.__tabsProbe);
         events.push(...probed);
@@ -213,6 +216,8 @@ async function main() {
         afterSecond,
       };
       const result = tabsVerdict(readings);
+      console.log(formatReadingsLine(readings.before, readings.afterFirst, readings.afterSecond));
+      console.log(formatAreaMatchesLine(matchCount));
       for (const line of result.lines) console.log(line);
       if (result.failed) {
         for (const line of formatProbeLines(events)) console.log(line);
