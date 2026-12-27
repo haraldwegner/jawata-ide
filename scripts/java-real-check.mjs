@@ -18,10 +18,10 @@
 //    not in the palette the point prints a FAIL line naming the palette; no other way to start a debug launch is tried.
 //  - the paused state: an element of class `theia-debug-top-stack-frame` or `debug-top-stack-frame-column` in the page.
 import { spawn, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes } from './java-real-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -37,7 +37,8 @@ const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const ENGINE_JAR = process.env.JAWATA_ENGINE_JAR || '';
 // The serve file of the studio's live-serve job: the resident engine's address and key (see the top comment).
 const SERVE_JSON = '/tmp/c4-live/serve.json';
-const WAIT = { debugPortMs: 120000, engineMs: 120000, settleMs: 500, openMs: 15000, pausedMs: 60000 };
+// preflightMs: how long the engine bridge pre-flight waits for its answer or its error text before it is killed.
+const WAIT = { debugPortMs: 120000, engineMs: 120000, settleMs: 500, openMs: 15000, pausedMs: 60000, preflightMs: 4000 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -113,12 +114,18 @@ async function tokenColours(page) {
     .map((s) => ({ text: (s.textContent || '').trim(), colour: getComputedStyle(s).color })));
 }
 
+/**
+ * Runs the whole window check and answers its exit code: 0 when every point reads ok, 1 when one fails, 2 when the check cannot start
+ * (the serve file is not fresh or not readable, the engine jar or the app is missing). The serve file is checked first, before any folder or app.
+ *
+ * @returns {Promise<number>} the exit code
+ */
 async function main() {
-  // The resident engine comes first: without its serve file the check cannot start the app's engine at all.
-  if (!existsSync(SERVE_JSON)) {
-    console.log(`FAIL java-real-check: no running engine: ${SERVE_JSON} is missing`);
-    return 2;
-  }
+  // The resident engine comes first: a serve file that is missing or stale stops the check before any folder or app is made.
+  const serveExists = existsSync(SERVE_JSON);
+  const served = serveFreshReading({ exists: serveExists, mtimeMs: serveExists ? statSync(SERVE_JSON).mtimeMs : 0, nowMs: Date.now() });
+  console.log(served);
+  if (served !== 'READ java-real-served: ok') return 2;
   const serve = serveReading(readFileSync(SERVE_JSON, 'utf8'));
   if (!serve.ok) {
     console.log(`FAIL java-real-check: no running engine: ${serve.why}`);
@@ -145,10 +152,27 @@ async function main() {
     console.log('READ java-real-one-server: FAIL no java program found by JAVA_HOME or PATH');
     return 1;
   }
+  const results = [];
+
+  // (0) the engine bridge pre-flight, before the app starts: the bridge is started as the extension starts it, given an initialize
+  // request on its stdin, and its error stream is read after WAIT.preflightMs. Its reason is a result line; it does not stop the run.
+  const preflightEnv = { ...process.env, JAWATA_URL: serve.engineUrl, JAWATA_KEY: serve.engineToken };
+  const bridge = spawn(javaPath, ['-jar', ENGINE_JAR, '--lsp'], { stdio: ['pipe', 'ignore', 'pipe'], env: preflightEnv });
+  let bridgeStderr = '';
+  let bridgeExited = false;
+  let bridgeExitCode = null;
+  bridge.stderr.on('data', (chunk) => { bridgeStderr += chunk; });
+  bridge.on('error', (error) => { bridgeStderr += error.message; });
+  bridge.on('exit', (code) => { bridgeExited = true; bridgeExitCode = code; });
+  bridge.stdin.on('error', () => {});
+  bridge.stdin.write(lspInitializeBytes());
+  await sleep(WAIT.preflightMs);
+  if (!bridgeExited) bridge.kill();
+  results.push(bridgeReading({ stderrText: bridgeStderr, exitCode: bridgeExited ? bridgeExitCode : null, secrets: [serve.engineToken] }));
+
   const folders = makeRunFolders('/tmp');
   const scratch = mkdtempSync('/tmp/java-real-check-');
   const opened = javaFolder(scratch);
-  const results = [];
   let child = null;
   let ended = null;
   let logFd = null;
@@ -203,7 +227,8 @@ async function main() {
 
     // What ran when the reading fails: up to 10 process lines that mention java, with the engine token redacted, for the next run.
     const secrets = [serve.engineToken];
-    for (const line of redactedLines(list.split('\n').filter((l) => l.includes('java')).slice(0, 10), secrets)) console.log(`DIAG java-process: ${line}`);
+    const diagLines = list.split('\n').filter((l) => (ENGINE_JAR !== '' && l.includes(ENGINE_JAR)) || /(^|\s)--lsp(\s|$)/.test(l)).slice(0, 10);
+    for (const line of redactedLines(diagLines, secrets)) console.log(`DIAG java-process: ${line}`);
 
     // Hello.java is opened by a double-click on its explorer row (a guess, see the top comment).
     await point(results, 'java-real-one-server', async () => {

@@ -1,5 +1,5 @@
 // Tests the pure readers of the Maven window check on sample values; no window, no process is started.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -19,6 +19,7 @@ import {
   launchArgumentsWithPlugins,
   javaProgramPath,
   pickerAnswerPath,
+  emptyFolder,
 } from './java-maven-reads.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -249,6 +250,48 @@ test('the window driver reads the empty-state offers of the two views, with the 
   }
   assert.equal(text.includes('WELCOME_QUERY'), false, 'the driver still opens the Welcome page');
   assert.equal(text.includes('WALKTHROUGH_TITLE'), false, 'the driver still clicks the walkthrough card');
+});
+
+test('emptyFolder leaves an existing scratch folder with no entry in it', () => {
+  const folder = mkdtempSync('/tmp/28l-r7-b-');
+  try {
+    writeFileSync(join(folder, 'a.txt'), 'x');
+    mkdirSync(join(folder, 'sub'));
+    writeFileSync(join(folder, 'sub', 'b.txt'), 'y');
+    assert.equal(emptyFolder(folder, { rmSync, mkdirSync }), folder);
+    assert.deepEqual(readdirSync(folder), []);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('emptyFolder creates a folder that does not exist yet, empty', () => {
+  const parent = mkdtempSync('/tmp/28l-r7-b-');
+  try {
+    const folder = join(parent, 'made');
+    emptyFolder(folder, { rmSync, mkdirSync });
+    assert.deepEqual(readdirSync(folder), []);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('emptyFolder refuses folders outside a 28l- scratch name before any rmSync call', () => {
+  for (const folder of ['/tmp', '/home/harald/x', 'relative/path', '/tmp/other-name/x']) {
+    const calls = [];
+    const stub = { rmSync: (...args) => calls.push(args), mkdirSync: () => {} };
+    assert.throws(() => emptyFolder(folder, stub), (error) => error.message.includes(folder));
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('the window driver empties the Create folder and the workspace folder before its first app start', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  assert.ok(text.includes('emptyFolder(NEW_FOLDER_PARENT, { rmSync, mkdirSync })'), 'the driver does not empty NEW_FOLDER_PARENT');
+  assert.ok(text.includes('emptyFolder(FOLDER, { rmSync, mkdirSync })'), 'the driver does not empty FOLDER');
+  const first = text.indexOf('emptyFolder(');
+  assert.ok(first !== -1 && first < text.indexOf('await startApp('), 'the first emptyFolder call is not before the first app start');
+  assert.ok(text.indexOf('emptyFolder(FOLDER') < text.indexOf('const workspace = mavenFolder()'), 'the workspace folder is written before it is emptied');
 });
 
 test('pickerAnswerPath is the parent folder as typed, with no trailing slash', () => {

@@ -4,6 +4,37 @@
 /** The checkbox of a seat line's On label in the Seats tab: the control that changes the seat's state. */
 export const SEAT_CHECKBOX_SELECTOR = '.seat-on input[type="checkbox"]';
 
+/**
+ * The stand-in's readiness from the names in the handoff folder: up when stand-in.pid is there (the stand-in writes it when it is up);
+ * waiting while there is no pid file and the limit has not passed; down at the limit, with the FAIL line naming the folder's entries
+ * (`(nothing)` when it holds none).
+ *
+ * @param {{ entries: string[], waitedMs: number, limitMs: number }} input
+ * @returns {{ state: 'up' } | { state: 'waiting' } | { state: 'down', line: string }}
+ */
+export function standInReadiness({ entries, waitedMs, limitMs }) {
+  if (entries.includes('stand-in.pid')) return { state: 'up' };
+  if (waitedMs < limitMs) return { state: 'waiting' };
+  const held = entries.length === 0 ? '(nothing)' : entries.join(', ');
+  return {
+    state: 'down',
+    line: `READ seats-engine-list: FAIL the stand-in studio did not start within ${limitMs} ms: the handoff folder holds ${held}`,
+  };
+}
+
+/**
+ * One poll of the Seats tab: done when the seat list reads ok, or when the limit has passed (then with the line that reads it);
+ * else not done, and the poll goes on.
+ *
+ * @param {{ tabText: string, seatNames: string[], waitedMs: number, limitMs: number }} input
+ * @returns {{ done: true, line: string } | { done: false }}
+ */
+export function seatsTabReading({ tabText, seatNames, waitedMs, limitMs }) {
+  const line = seatsListReading({ tabText, seatNames });
+  if (line === 'READ seats-engine-list: ok' || waitedMs >= limitMs) return { done: true, line };
+  return { done: false };
+}
+
 /** The text cut to 160 characters, for a FAIL line that shows what the window read. */
 function shown(text) {
   return text.slice(0, 160);

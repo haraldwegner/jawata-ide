@@ -4,7 +4,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading } from './s10p-reads.mjs';
 
 // The text the Screens frame reads with the Seats tab open and no refusal shown (the page text of the failed job).
 const PAGE_TEXT = 'jawata-ide 1 workspace · 1 project Dashboard Memory Reporting Seats Workflow Comments Settings Help Configuration standin-engine-marker Save as… You type these On standin-seat (//standin) stand-in seat Engines · standin-version (1 running)';
@@ -145,4 +145,67 @@ test('the window driver clicks the seat checkbox and names no command switch or 
     assert.ok(!text.includes(gone), `the driver still names ${gone}`);
   }
   assert.ok(text.includes('s10p-seats-refusal.png'), 'the driver takes no picture of the refusal');
+});
+
+const SEATS_TAB_TEXT = 'jawata-ide 1 workspace · 1 project Dashboard Memory Reporting Seats Workflow Comments Settings Help Help & Documentation jawata-studio Help';
+const SEATS_TAB_STANDIN = 'jawata-ide Dashboard Memory Reporting Seats Workflow Comments Settings Help Configuration standin-engine-marker Save as… You type these On standin-seat (//standin) stand-in seat Engines · standin-version (1 running)';
+
+test('standInReadiness is up when the handoff folder holds stand-in.pid', () => {
+  assert.deepEqual(standInReadiness({ entries: ['stand-in.pid'], waitedMs: 0, limitMs: 30000 }), { state: 'up' });
+});
+
+test('standInReadiness is waiting when there is no pid file and the limit has not passed', () => {
+  assert.deepEqual(standInReadiness({ entries: [], waitedMs: 1000, limitMs: 30000 }), { state: 'waiting' });
+});
+
+test('standInReadiness is down at the limit, with the FAIL line naming the folder entries', () => {
+  const result = standInReadiness({ entries: ['x'], waitedMs: 30000, limitMs: 30000 });
+  assert.equal(result.state, 'down');
+  assert.equal(
+    result.line,
+    'READ seats-engine-list: FAIL the stand-in studio did not start within 30000 ms: the handoff folder holds x',
+  );
+});
+
+test('standInReadiness at the limit with an empty folder says the folder holds nothing', () => {
+  assert.match(standInReadiness({ entries: [], waitedMs: 30000, limitMs: 30000 }).line, /the handoff folder holds \(nothing\)$/);
+});
+
+test('seatsTabReading is not done before the limit when the seat is not shown', () => {
+  assert.deepEqual(
+    seatsTabReading({ tabText: SEATS_TAB_TEXT, seatNames: ['standin-seat'], waitedMs: 1000, limitMs: 20000 }),
+    { done: false },
+  );
+});
+
+test('seatsTabReading is done at the limit with the FAIL line naming the missing seat', () => {
+  const result = seatsTabReading({ tabText: SEATS_TAB_TEXT, seatNames: ['standin-seat'], waitedMs: 20000, limitMs: 20000 });
+  assert.equal(result.done, true);
+  assert.ok(result.line.startsWith('READ seats-engine-list: FAIL the Seats tab lacks standin-seat'), result.line);
+});
+
+test('seatsTabReading is done at once with the ok line when the seat is shown', () => {
+  assert.deepEqual(
+    seatsTabReading({ tabText: SEATS_TAB_STANDIN, seatNames: ['standin-seat'], waitedMs: 0, limitMs: 20000 }),
+    { done: true, line: 'READ seats-engine-list: ok' },
+  );
+});
+
+test('the window driver checks the stand-in before the Screens view is opened, and polls the Seats tab', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const text = readFileSync(join(here, 's10p-check.mjs'), 'utf8');
+  for (const name of ['standInReadiness', 'seatsTabReading', 'standInMs', 'seatsMs']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+  const start = text.indexOf('async function main');
+  const ready = text.indexOf('standInReadiness(', start);
+  const screens = text.indexOf('SCREENS_VIEW_QUERY', start);
+  assert.ok(ready !== -1 && ready < screens, 'the stand-in check does not come before the Screens view is opened');
+});
+
+test('the window driver prints the tab labels and the stand-in pid when the Seats tab reading fails', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const text = readFileSync(join(here, 's10p-check.mjs'), 'utf8');
+  assert.ok(text.includes('DIAG tab-labels'), 'the driver does not print DIAG tab-labels');
+  assert.ok(text.includes('DIAG standin-pid'), 'the driver does not print DIAG standin-pid');
 });

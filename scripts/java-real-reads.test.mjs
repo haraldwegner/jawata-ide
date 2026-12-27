@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes } from './java-real-reads.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const JAR = '/tmp/28l-mcp-s6b/build/dist/target/dist/jawata.jar';
@@ -204,6 +204,121 @@ test('the top comment of java-real-check.mjs no longer says the command has no -
   const head = readFileSync(join(here, 'java-real-check.mjs'), 'utf8').split('\n').slice(0, 16).join('\n');
   assert.equal(head.includes('with no `--url`'), false, 'the top comment still says the command has no --url');
   assert.ok(head.includes('live-serve'), 'the top comment does not name the live-serve job');
+});
+
+const NOW = 1000000000000;
+
+test('serveFreshReading: a serve file 599 s old reads ok', () => {
+  assert.equal(serveFreshReading({ exists: true, mtimeMs: NOW - 599000, nowMs: NOW }), 'READ java-real-served: ok');
+});
+
+test('serveFreshReading: a serve file 601 s old reads FAIL, naming the age and the stale file', () => {
+  assert.match(serveFreshReading({ exists: true, mtimeMs: NOW - 601000, nowMs: NOW }), /^READ java-real-served: FAIL .*601 s old.*stale file/);
+});
+
+test('serveFreshReading: a serve file exactly 600 s old is not strictly newer, so it reads FAIL', () => {
+  assert.match(serveFreshReading({ exists: true, mtimeMs: NOW - 600000, nowMs: NOW }), /^READ java-real-served: FAIL .*stale file/);
+});
+
+test('serveFreshReading: a missing serve file reads FAIL with the live-serve job not running', () => {
+  assert.equal(
+    serveFreshReading({ exists: false, mtimeMs: 0, nowMs: NOW }),
+    'READ java-real-served: FAIL /tmp/c4-live/serve.json is missing, the live-serve job is not running',
+  );
+});
+
+test('java-real-check.mjs checks the serve file age with statSync before its first use of ENGINE_JAR in main', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(source.includes('serveFreshReading'), 'the driver does not name serveFreshReading');
+  assert.ok(source.includes('statSync('), 'the driver does not call statSync');
+  const start = source.indexOf('async function main');
+  const fresh = source.indexOf('serveFreshReading(', start);
+  const engine = source.indexOf('ENGINE_JAR', start);
+  assert.ok(fresh !== -1 && fresh < engine, 'the serve age check is not before ENGINE_JAR in main');
+});
+
+test('lspInitializeBytes: a Content-Length header with the body byte length, then an initialize request with id 1', () => {
+  const text = lspInitializeBytes().toString('utf8');
+  const sep = text.indexOf('\r\n\r\n');
+  assert.ok(sep !== -1, 'no blank line after the header');
+  const header = text.slice(0, sep);
+  const body = text.slice(sep + 4);
+  assert.ok(header.startsWith('Content-Length: '), `header is ${header}`);
+  assert.equal(Number(header.slice('Content-Length: '.length)), Buffer.byteLength(body));
+  const message = JSON.parse(body);
+  assert.equal(message.method, 'initialize');
+  assert.equal(message.id, 1);
+});
+
+test('bridgeReading: a still running bridge with no error text reads ok', () => {
+  assert.equal(bridgeReading({ stderrText: '', exitCode: null, secrets: [] }), 'READ java-real-bridge: ok');
+});
+
+test('bridgeReading: the no-resident message reads FAIL holding no resident named', () => {
+  const line = bridgeReading({ stderrText: 'jawata --lsp: no resident named; pass --url <base url> or set JAWATA_URL', exitCode: 2, secrets: [] });
+  assert.ok(line.startsWith('READ java-real-bridge: FAIL '), line);
+  assert.ok(line.includes('no resident named'));
+});
+
+test('bridgeReading: the key-refused message reads FAIL holding key was refused', () => {
+  const line = bridgeReading({ stderrText: 'jawata --lsp: the resident answered 401 to a message (the key was refused)', exitCode: 2, secrets: [] });
+  assert.ok(line.startsWith('READ java-real-bridge: FAIL '), line);
+  assert.ok(line.includes('key was refused'));
+});
+
+test('bridgeReading: a secret in the error text is shown as <redacted> and never in the line', () => {
+  const line = bridgeReading({ stderrText: 'the resident does not answer for stand-in-token', exitCode: 2, secrets: ['stand-in-token'] });
+  assert.ok(line.includes('<redacted>'), line);
+  assert.ok(!line.includes('stand-in-token'), line);
+});
+
+test('bridgeReading: an exit with no error text reads FAIL with the exit code and said nothing', () => {
+  assert.equal(
+    bridgeReading({ stderrText: '', exitCode: 2, secrets: [] }),
+    'READ java-real-bridge: FAIL the engine bridge ended with exit code 2 and said nothing',
+  );
+});
+
+test('bridgeReading: the error text in a FAIL line is cut to 300 characters', () => {
+  const line = bridgeReading({ stderrText: `does not answer ${'x'.repeat(400)}`, exitCode: 2, secrets: [] });
+  const shown = line.slice(line.indexOf('the engine bridge said: ') + 'the engine bridge said: '.length);
+  assert.ok(shown.length <= 300, `the shown text is ${shown.length} characters`);
+});
+
+test('java-real-check.mjs runs the bridge pre-flight before the app starts, with the phrases and the wait limit named', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(source.includes('bridgeReading'), 'the driver does not name bridgeReading');
+  assert.ok(source.includes('lspInitializeBytes'), 'the driver does not name lspInitializeBytes');
+  assert.ok(source.includes('WAIT.preflightMs'), 'the driver does not name WAIT.preflightMs');
+  assert.ok(source.indexOf('bridgeReading(') < source.indexOf('spawn(ELECTRON'), 'the pre-flight comes after the app starts');
+});
+
+test('no line of java-real-check.mjs that names the token also holds console.log or args', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  for (const line of source.split('\n')) {
+    if (/engineToken|JAWATA_KEY/.test(line)) {
+      assert.ok(!/console\.log|args/.test(line), `a token line also prints or passes args: ${line}`);
+    }
+  }
+});
+
+test('realServerReading: only the check jar with --lsp is counted, not the studio jar in the cache', () => {
+  const processList = [
+    `/usr/bin/java -jar /home/someone/.cache/jawata-studio/tools/jawata/current/jawata.jar --lsp --stdio`,
+    `/usr/bin/java -jar ${JAR} --lsp`,
+  ].join('\n');
+  assert.equal(realServerReading({ processList, engineJar: JAR }), 'READ java-real-one-server: ok');
+});
+
+test('realServerReading: without the check jar line the reading is FAIL with 0', () => {
+  const processList = '/usr/bin/java -jar /home/someone/.cache/jawata-studio/tools/jawata/current/jawata.jar --lsp --stdio';
+  assert.match(realServerReading({ processList, engineJar: JAR }), /^READ java-real-one-server: FAIL 0 processes/);
+});
+
+test('the DIAG java-process filter names ENGINE_JAR or the --lsp word, not only java', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  const line = source.split('\n').find((l) => l.includes('.slice(0, 10)'));
+  assert.ok(line !== undefined && line.includes('ENGINE_JAR'), `the DIAG filter does not name ENGINE_JAR: ${line}`);
 });
 
 test('java-real-check.mjs no longer writes the bare command java', () => {

@@ -48,6 +48,52 @@ export function redactedLines(lines, secrets) {
 }
 
 /**
+ * java-real-served: the serve file the live-serve job writes is present and was written less than 600 s before this check started.
+ * Exactly 600 s old is a FAIL (the file must be strictly newer than nowMs - 600000).
+ *
+ * @param {{ exists: boolean, mtimeMs: number, nowMs: number }} options exists: the file is there; mtimeMs: its modification time; nowMs: the check's start
+ * @returns {string} the READ line
+ */
+export function serveFreshReading({ exists, mtimeMs, nowMs }) {
+  if (!exists) return verdict('java-real-served', '/tmp/c4-live/serve.json is missing, the live-serve job is not running');
+  if (mtimeMs > nowMs - 600000) return verdict('java-real-served', null);
+  const seconds = Math.round((nowMs - mtimeMs) / 1000);
+  return verdict('java-real-served', `/tmp/c4-live/serve.json is ${seconds} s old (more than 600 s before this check started), it is a stale file`);
+}
+
+// The phrases the engine's --lsp bridge writes to its error stream when it cannot reach the resident engine.
+const BRIDGE_ERROR_PHRASES = ['no resident named', 'key was refused', 'does not answer', 'closed the event stream'];
+
+/**
+ * java-real-bridge: the engine bridge, started for the pre-flight, is still running (exitCode null) and its error stream holds none of the
+ * bridge's own refusal phrases. Otherwise the reading names what the bridge said (whitespace collapsed, each secret shown as
+ * `<redacted>`, cut to 300 characters), or, when it said nothing, the exit code.
+ *
+ * @param {{ stderrText: string, exitCode: number | null, secrets: unknown[] }} options
+ * @returns {string} the READ line
+ */
+export function bridgeReading({ stderrText, exitCode, secrets }) {
+  const text = stderrText ?? '';
+  const refused = BRIDGE_ERROR_PHRASES.some((phrase) => text.includes(phrase));
+  if (exitCode === null && !refused) return verdict('java-real-bridge', null);
+  if (text.trim() === '') return verdict('java-real-bridge', `the engine bridge ended with exit code ${exitCode} and said nothing`);
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  const [shown] = redactedLines([collapsed], secrets);
+  return verdict('java-real-bridge', `the engine bridge said: ${shown.slice(0, 300)}`);
+}
+
+/**
+ * The bytes of one LSP message: the header `Content-Length: <byte length of the body>` and a blank line, then the body, an
+ * `initialize` request with id 1 and null processId and rootUri. Written to the bridge's stdin for the pre-flight.
+ *
+ * @returns {Buffer} the header and the body
+ */
+export function lspInitializeBytes() {
+  const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } }), 'utf8');
+  return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii'), body]);
+}
+
+/**
  * java-real-one-server: exactly one line of the process list (`ps -eo args`, one process per line) is a Java runtime line
  * (its first word ends in java), names the engine jar and holds the whole word --lsp (the engine started as the bridge). The check's
  * own `ps -eo` line is not counted; a non-Java line that only mentions the jar path (an editor holding the file) is not counted either.

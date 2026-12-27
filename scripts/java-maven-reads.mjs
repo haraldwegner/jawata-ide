@@ -174,6 +174,24 @@ export function pickerAnswerPath(parent, projectName) {
 
 
 /**
+ * Empties a scratch folder of the Maven check and creates it when missing. Only an absolute folder under /tmp whose first name
+ * starts with `28l-` is accepted; any other folder throws before anything is removed. The file functions are passed in, so
+ * the module keeps no import.
+ *
+ * @param {string} folder the absolute scratch folder, /tmp/28l-.../...
+ * @param {{ rmSync: Function, mkdirSync: Function }} fs the removal and creation functions of node:fs
+ * @returns {string} the folder
+ */
+export function emptyFolder(folder, fs) {
+  if (!/^\/tmp\/28l-[^/]+(\/.*)?$/.test(folder) || folder.split('/').includes('..')) {
+    throw new Error(`refused to empty ${folder}: only a folder under /tmp/28l-<name> is emptied`);
+  }
+  fs.rmSync(folder, { recursive: true, force: true });
+  fs.mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
+/**
  * The READ line of the removed run (jawata-java left out of the plugins): ok when no Maven view name is among the parts,
  * no welcome offer is in the welcome text, and the palette search found no command; else FAIL naming what still shows.
  *

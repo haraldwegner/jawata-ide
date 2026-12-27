@@ -33,7 +33,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath, viewWelcomeOffers, openLabelOf, acceptButtonLabelled } from './java-maven-reads.mjs';
+import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath, viewWelcomeOffers, openLabelOf, acceptButtonLabelled, emptyFolder } from './java-maven-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogButtons, dialogAction, pathFieldIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -201,7 +201,7 @@ async function startApp({ folders, standIn, workspace, pluginsDir, engineJar, ja
 
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
-  mkdirSync(NEW_FOLDER_PARENT, { recursive: true });
+  emptyFolder(NEW_FOLDER_PARENT, { rmSync, mkdirSync });
   const engineJar = process.env.JAWATA_ENGINE_JAR || '';
   if (!engineJar || !existsSync(engineJar)) {
     console.log(`READ java-maven-views: FAIL no engine jar at ${engineJar}`);
@@ -236,6 +236,7 @@ async function main() {
   try {
     const standIn = makeStandInPath(folders.home);
     assertNoRealAgent(standIn, standIn);
+    emptyFolder(FOLDER, { rmSync, mkdirSync });
     const workspace = mavenFolder();
 
     // (1) the first start: the Maven folder; the two views, the create command, the welcome page.

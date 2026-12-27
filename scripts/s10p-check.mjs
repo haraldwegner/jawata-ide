@@ -24,12 +24,12 @@
 //  - the debug port 9347 and the app launch by the built electron binary, as screens-check.mjs does.
 //  - the stand-in process ends by its pid file (stand-in.pid), only that pid, and only when it answers kill(pid, 0).
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
 import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading } from './s10p-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -44,7 +44,7 @@ const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const STAND_IN = join(ROOT, 'scripts', 's10p-standin.mjs');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000, standInMs: 30000, seatsMs: 20000 };
 const TAB_SELECTOR = 'button.tab';
 const SEATS_TAB = 'Seats';
 
@@ -173,6 +173,19 @@ async function main() {
     await page.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
     await sleep(WAIT.startMs);
 
+    // The stand-in studio must be up before the Screens view is opened: it writes stand-in.pid into the handoff folder when it is up.
+    const readyStart = Date.now();
+    let readiness = { state: 'waiting' };
+    while (readiness.state === 'waiting') {
+      readiness = standInReadiness({ entries: readdirSync(handoffDir), waitedMs: Date.now() - readyStart, limitMs: WAIT.standInMs });
+      if (readiness.state === 'waiting') await sleep(WAIT.pollMs);
+    }
+    if (readiness.state === 'down') {
+      say(readiness.line);
+      say(`DIAG handoff-folder: ${readdirSync(handoffDir).join(', ') || '(nothing)'}`);
+      return 1;
+    }
+
     // (c) open the Screens view: the palette query first; as a fallback the view's part header.
     await page.keyboard.press('F1');
     await sleep(WAIT.settleMs);
@@ -199,8 +212,20 @@ async function main() {
       await buttons[seatsIndex].click();
       await sleep(WAIT.settleMs);
       const seatNames = answersFor(handoffDir).seatsView.seats.map((seat) => seat.name);
-      const tabText = await frameText(frame);
-      say(seatsListReading({ tabText, seatNames }));
+      // The seat list may come in after the tab click: the tab text is polled until the seat list reads ok or WAIT.seatsMs has passed.
+      const seatsStart = Date.now();
+      let verdict = { done: false };
+      while (!verdict.done) {
+        const tabNow = await frameText(frame);
+        verdict = seatsTabReading({ tabText: tabNow, seatNames, waitedMs: Date.now() - seatsStart, limitMs: WAIT.seatsMs });
+        if (!verdict.done) await sleep(WAIT.pollMs);
+      }
+      say(verdict.line);
+      if (verdict.line.includes(': FAIL ')) {
+        const labelsNow = await frame.$$eval(TAB_SELECTOR, (tabs) => tabs.map((tab) => tab.textContent.trim()));
+        say(`DIAG tab-labels: ${JSON.stringify(labelsNow)}`);
+        say(`DIAG standin-pid: ${existsSync(join(handoffDir, 'stand-in.pid')) ? 'present' : 'absent'}`);
+      }
       // One picture of the window as the Seats tab reads now; a failed screenshot changes nothing else.
       const shot = join(SHOTS, 's10p-seats-tab.png');
       try {
