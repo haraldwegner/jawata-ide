@@ -118,6 +118,28 @@ test('serveReading: a serve file with engineUrl and engineToken reads ok with ex
   assert.deepEqual(serveReading(text), { ok: true, engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token' });
 });
 
+test('serveReading: an engineUrl with the /screens path reads ok with the origin only', () => {
+  const text = JSON.stringify({ engineUrl: 'http://127.0.0.1:41111/screens', engineToken: 'stand-in-token' });
+  assert.deepEqual(serveReading(text), { ok: true, engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token' });
+});
+
+test('serveReading: an engineUrl that is already the origin reads ok and unchanged', () => {
+  const text = JSON.stringify({ engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token' });
+  assert.deepEqual(serveReading(text), { ok: true, engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token' });
+});
+
+test('serveReading: an engineUrl with a trailing slash reads ok with the origin only', () => {
+  const text = JSON.stringify({ engineUrl: 'http://127.0.0.1:41111/', engineToken: 'stand-in-token' });
+  assert.deepEqual(serveReading(text), { ok: true, engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token' });
+});
+
+test('serveReading: an engineUrl that is not an address reads not ok, naming engineUrl', () => {
+  const result = serveReading(JSON.stringify({ engineUrl: 'not an address', engineToken: 'stand-in-token' }));
+  assert.equal(result.ok, false);
+  assert.match(result.why, /engineUrl/);
+  assert.doesNotMatch(result.why, /stand-in-token/);
+});
+
 test('serveReading: text that is not JSON reads not ok, saying it is not JSON', () => {
   const result = serveReading('engineUrl=http://127.0.0.1:41111');
   assert.equal(result.ok, false);

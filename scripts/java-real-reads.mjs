@@ -10,6 +10,7 @@ const firstWord = (line) => line.trim().split(/\s+/)[0] ?? '';
 /**
  * Reads the text of the serve file the studio's live-serve job writes: the engine's address and its key. Answers the two values
  * when both are non-blank strings; else why not, naming the missing field. The why never holds the token's value.
+ * The engineUrl is returned as its origin only (scheme, host, port): the engine's --lsp bridge appends /lsp to the address itself.
  *
  * @param {string} text the text of /tmp/c4-live/serve.json
  * @returns {{ ok: true, engineUrl: string, engineToken: string } | { ok: false, why: string }}
@@ -31,7 +32,16 @@ export function serveReading(text) {
   if (typeof engineToken !== 'string' || engineToken.trim() === '') {
     return { ok: false, why: 'the serve file has no engineToken' };
   }
-  return { ok: true, engineUrl, engineToken };
+  let origin;
+  try {
+    origin = new URL(engineUrl).origin;
+  } catch {
+    return { ok: false, why: 'the serve file has an engineUrl that is not an address' };
+  }
+  if (origin === 'null') {
+    return { ok: false, why: 'the serve file has an engineUrl that is not an address' };
+  }
+  return { ok: true, engineUrl: origin, engineToken };
 }
 
 /**
