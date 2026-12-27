@@ -1,13 +1,15 @@
-// The real-engine Java window check (the window row `java-real-check`): starts the built app with the jawata-java extension pointed at the
-// REAL engine (`java -jar $JAWATA_ENGINE_JAR --lsp`, the command jawata-java's launch.ts runs from the setting, no stand-in launcher), opens
-// Hello.java, then prints one READ line per point and exits 1 on any FAIL. Exit 2 when the app or the engine jar is missing.
-// Written and syntax-checked, NOT run: the test manager runs it under the window lock with the real engine.
+// The real-engine Java window check (the window row `java-real-check`, run as `java-real-check-served` while the studio's live-serve job
+// runs and holds the window lock): starts the built app with the jawata-java extension pointed at the REAL engine. The engine's `--lsp` is
+// a bridge to a RESIDENT engine, named by the environment JAWATA_URL and JAWATA_KEY, so the server setting's env carries both, filled from
+// /tmp/c4-live/serve.json (written by the studio's live-serve job and read at run time; the key is never printed or put in an argument).
+// It opens Hello.java, prints one READ line per point and exits 1 on any FAIL. Exit 2 when the serve file, the app or the engine jar is missing.
+// Written and syntax-checked, NOT run: the test manager runs it under the window lock while the live-serve job runs.
 //
 // Nothing here starts the engine itself: the app starts it through the extension. The engine process is stopped by the app's stop (stopApp).
 //
 // GUESSES, to be confirmed on the first run:
-//  - the engine command: `java -jar <JAWATA_ENGINE_JAR> --lsp` with no `--url`; the provenance file of the vscode-java fixtures also names
-//    `--url <address>`, the address of an engine already running, which this check does not start.
+//  - the engine command: `java -jar <JAWATA_ENGINE_JAR> --lsp`, with JAWATA_URL and JAWATA_KEY in the setting's env (Bridge.java lines 296-313
+//    take them from the environment); the values come from /tmp/c4-live/serve.json through serveReading.
 //  - the process line: `ps -eo args` lists the engine as a Java runtime line that names the jar path.
 //  - the Hello.java open: a double-click on the explorer row whose text is exactly `Hello.java` (as java-check.mjs opens by the explorer node).
 //  - the editor colour spans: `.monaco-editor .view-line span` with the computed colour of each span; the token text is the span's text.
@@ -19,7 +21,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines } from './java-real-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -33,6 +35,8 @@ const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const ENGINE_JAR = process.env.JAWATA_ENGINE_JAR || '';
+// The serve file of the studio's live-serve job: the resident engine's address and key (see the top comment).
+const SERVE_JSON = '/tmp/c4-live/serve.json';
 const WAIT = { debugPortMs: 120000, engineMs: 120000, settleMs: 500, openMs: 15000, pausedMs: 60000 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -110,6 +114,16 @@ async function tokenColours(page) {
 }
 
 async function main() {
+  // The resident engine comes first: without its serve file the check cannot start the app's engine at all.
+  if (!existsSync(SERVE_JSON)) {
+    console.log(`FAIL java-real-check: no running engine: ${SERVE_JSON} is missing`);
+    return 2;
+  }
+  const serve = serveReading(readFileSync(SERVE_JSON, 'utf8'));
+  if (!serve.ok) {
+    console.log(`FAIL java-real-check: no running engine: ${serve.why}`);
+    return 2;
+  }
   if (ENGINE_JAR === '' || !existsSync(ENGINE_JAR)) {
     console.log(`READ java-real-one-server: FAIL no engine jar at ${ENGINE_JAR === '' ? '(JAWATA_ENGINE_JAR is not set)' : ENGINE_JAR}`);
     return 2;
@@ -143,7 +157,7 @@ async function main() {
     const standIn = makeStandInPath(folders.home);
     const configDir = join(folders.home, '.theia');
     mkdirSync(configDir, { recursive: true });
-    writeFileSync(join(configDir, 'settings.json'), JSON.stringify(realServerSettings(ENGINE_JAR, javaPath)));
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify(realServerSettings(ENGINE_JAR, javaPath, serve)), { mode: 0o600 });
     let env;
     try {
       assertNoRealAgent(standIn, standIn);
@@ -187,8 +201,9 @@ async function main() {
       list = processList();
     }
 
-    // What ran when the reading fails: up to 10 process lines that mention java, for the next run.
-    for (const line of list.split('\n').filter((l) => l.includes('java')).slice(0, 10)) console.log(`DIAG java-process: ${line}`);
+    // What ran when the reading fails: up to 10 process lines that mention java, with the engine token redacted, for the next run.
+    const secrets = [serve.engineToken];
+    for (const line of redactedLines(list.split('\n').filter((l) => l.includes('java')).slice(0, 10), secrets)) console.log(`DIAG java-process: ${line}`);
 
     // Hello.java is opened by a double-click on its explorer row (a guess, see the top comment).
     await point(results, 'java-real-one-server', async () => {

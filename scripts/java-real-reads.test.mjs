@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines } from './java-real-reads.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const JAR = '/tmp/28l-mcp-s6b/build/dist/target/dist/jawata.jar';
@@ -17,12 +17,12 @@ test('realServerReading: one Java runtime line naming the engine jar reads ok, a
 
 test('realServerReading: no process naming the engine jar fails with 0 processes', () => {
   const processList = ['/bin/bash -c something', '/usr/bin/node /opt/other.js'].join('\n');
-  assert.equal(realServerReading({ processList, engineJar: JAR }), `READ java-real-one-server: FAIL 0 processes name the engine jar ${JAR}`);
+  assert.equal(realServerReading({ processList, engineJar: JAR }), `READ java-real-one-server: FAIL 0 processes name the engine jar ${JAR} as the bridge (--lsp)`);
 });
 
 test('realServerReading: two Java runtime lines naming the engine jar fail with 2 processes', () => {
   const processList = [JAVA_LINE, JAVA_LINE].join('\n');
-  assert.equal(realServerReading({ processList, engineJar: JAR }), `READ java-real-one-server: FAIL 2 processes name the engine jar ${JAR}`);
+  assert.equal(realServerReading({ processList, engineJar: JAR }), `READ java-real-one-server: FAIL 2 processes name the engine jar ${JAR} as the bridge (--lsp)`);
 });
 
 test('realServerReading: the check\'s own ps line and a non-Java line that mentions the jar path are not counted', () => {
@@ -97,22 +97,113 @@ test('javaProgramPath: when no java exists the answer is null', () => {
   assert.equal(javaProgramPath({ javaHome: '/opt/jdk', pathText: '/usr/bin', exists: () => false }), null);
 });
 
-test('realServerSettings: the command is the given java path and the args are -jar, the jar and --lsp', () => {
-  assert.deepEqual(realServerSettings('/x/jawata.jar', '/usr/bin/java'), {
-    'jawataJava.server': { command: '/usr/bin/java', args: ['-jar', '/x/jawata.jar', '--lsp'] },
+test('realServerSettings: the command is the given java path, the args are -jar, the jar and --lsp, and the env carries the serve values', () => {
+  assert.deepEqual(realServerSettings('/x/jawata.jar', '/usr/bin/java', { engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token' }), {
+    'jawataJava.server': {
+      command: '/usr/bin/java',
+      args: ['-jar', '/x/jawata.jar', '--lsp'],
+      env: { JAWATA_URL: 'http://127.0.0.1:41111', JAWATA_KEY: 'stand-in-token' },
+    },
   });
 });
 
-test('java-real-check.mjs takes its settings from realServerSettings with the java program path, found by javaProgramPath', () => {
+test('realServerSettings: the args carry no --url, no --key and no token', () => {
+  const server = realServerSettings('/x/jawata.jar', '/usr/bin/java', { engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token' })['jawataJava.server'];
+  assert.ok(!server.args.includes('--url') && !server.args.includes('--key'));
+  assert.ok(!server.args.join(' ').includes('stand-in-token'));
+});
+
+test('serveReading: a serve file with engineUrl and engineToken reads ok with exactly those two values', () => {
+  const text = JSON.stringify({ engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token', enginePid: 7 });
+  assert.deepEqual(serveReading(text), { ok: true, engineUrl: 'http://127.0.0.1:41111', engineToken: 'stand-in-token' });
+});
+
+test('serveReading: text that is not JSON reads not ok, saying it is not JSON', () => {
+  const result = serveReading('engineUrl=http://127.0.0.1:41111');
+  assert.equal(result.ok, false);
+  assert.match(result.why, /not JSON/);
+});
+
+test('serveReading: a missing or blank engineUrl reads not ok, naming engineUrl', () => {
+  for (const text of [JSON.stringify({ engineToken: 'stand-in-token' }), JSON.stringify({ engineUrl: '  ', engineToken: 'stand-in-token' })]) {
+    const result = serveReading(text);
+    assert.equal(result.ok, false);
+    assert.match(result.why, /engineUrl/);
+  }
+});
+
+test('serveReading: a missing or blank engineToken reads not ok, naming engineToken and showing no token value', () => {
+  for (const text of [JSON.stringify({ engineUrl: 'http://127.0.0.1:41111' }), JSON.stringify({ engineUrl: 'http://127.0.0.1:41111', engineToken: '  ' })]) {
+    const result = serveReading(text);
+    assert.equal(result.ok, false);
+    assert.match(result.why, /engineToken/);
+    assert.ok(!result.why.includes('http://127.0.0.1:41111'));
+  }
+});
+
+test('redactedLines replaces each usable secret with <redacted> and leaves the lines when no secret is usable', () => {
+  assert.deepEqual(redactedLines(['a stand-in-token b'], ['stand-in-token']), ['a <redacted> b']);
+  assert.deepEqual(redactedLines(['a b'], []), ['a b']);
+  assert.deepEqual(redactedLines(['a b'], ['']), ['a b']);
+});
+
+test('realServerReading: a Java line that runs the jar with --version is not counted as the bridge', () => {
+  const processList = `/usr/bin/java -jar ${JAR} --version`;
+  assert.equal(realServerReading({ processList, engineJar: JAR }), `READ java-real-one-server: FAIL 0 processes name the engine jar ${JAR} as the bridge (--lsp)`);
+});
+
+test('realServerReading: a non-Java program that names the jar and --lsp is not counted', () => {
+  assert.equal(realServerReading({ processList: `/usr/bin/node ${JAR} --lsp`, engineJar: JAR }), `READ java-real-one-server: FAIL 0 processes name the engine jar ${JAR} as the bridge (--lsp)`);
+});
+
+test('java-real-check.mjs takes its settings from realServerSettings with the java program path and the serve values', () => {
   const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
   assert.ok(source.includes('javaProgramPath'), 'java-real-check.mjs does not name javaProgramPath');
-  assert.ok(source.includes('realServerSettings(ENGINE_JAR, javaPath)'), 'java-real-check.mjs does not call realServerSettings(ENGINE_JAR, javaPath)');
+  assert.ok(source.includes('realServerSettings(ENGINE_JAR, javaPath, serve)'), 'java-real-check.mjs does not call realServerSettings(ENGINE_JAR, javaPath, serve)');
 });
 
 test('java-real-check.mjs prints the java process lines as DIAG and a PICTURE line per point', () => {
   const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
   assert.ok(source.includes('DIAG java-process'), 'java-real-check.mjs does not name DIAG java-process');
   assert.ok(source.includes('PICTURE'), 'java-real-check.mjs does not name PICTURE');
+});
+
+test('java-real-check.mjs reads the serve file first, and its no-running-engine FAIL comes before the first use of ENGINE_JAR in main', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(source.includes('/tmp/c4-live/serve.json'), 'the driver does not name /tmp/c4-live/serve.json');
+  assert.ok(source.includes('FAIL java-real-check: no running engine: '), 'the driver does not print the no-running-engine FAIL');
+  const start = source.indexOf('async function main');
+  const serveAt = source.indexOf('SERVE_JSON', start);
+  const engineAt = source.indexOf('ENGINE_JAR', start);
+  assert.ok(serveAt !== -1 && serveAt < engineAt, 'the serve file is not checked before ENGINE_JAR is used in main');
+});
+
+test('java-real-check.mjs calls serveReading and writes the settings file with mode 0o600', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(source.includes('serveReading('), 'the driver does not call serveReading');
+  const line = source.split('\n').find((l) => l.includes("'settings.json'"));
+  assert.ok(line !== undefined && line.includes('0o600'), 'the settings file is not written with mode 0o600');
+});
+
+test('no line of java-real-check.mjs that prints, throws or spawns also names the engine token', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  for (const line of source.split('\n')) {
+    if (/console\.log|throw new Error|spawn\(|execFileSync\(/.test(line)) {
+      assert.ok(!/engineToken|JAWATA_KEY/.test(line), `a printing, throwing or spawning line names the token: ${line}`);
+    }
+  }
+});
+
+test('the DIAG java-process loop prints its lines through redactedLines', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  const line = source.split('\n').find((l) => l.includes('DIAG java-process'));
+  assert.ok(line !== undefined && line.includes('redactedLines('), 'the DIAG java-process line does not pass through redactedLines');
+});
+
+test('the top comment of java-real-check.mjs no longer says the command has no --url and names the live-serve job', () => {
+  const head = readFileSync(join(here, 'java-real-check.mjs'), 'utf8').split('\n').slice(0, 16).join('\n');
+  assert.equal(head.includes('with no `--url`'), false, 'the top comment still says the command has no --url');
+  assert.ok(head.includes('live-serve'), 'the top comment does not name the live-serve job');
 });
 
 test('java-real-check.mjs no longer writes the bare command java', () => {

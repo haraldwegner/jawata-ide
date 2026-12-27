@@ -8,9 +8,49 @@ const verdict = (name, failure) => (failure === null ? `READ ${name}: ok` : `REA
 const firstWord = (line) => line.trim().split(/\s+/)[0] ?? '';
 
 /**
+ * Reads the text of the serve file the studio's live-serve job writes: the engine's address and its key. Answers the two values
+ * when both are non-blank strings; else why not, naming the missing field. The why never holds the token's value.
+ *
+ * @param {string} text the text of /tmp/c4-live/serve.json
+ * @returns {{ ok: true, engineUrl: string, engineToken: string } | { ok: false, why: string }}
+ */
+export function serveReading(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, why: 'the serve file is not JSON' };
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    return { ok: false, why: 'the serve file holds no object' };
+  }
+  const { engineUrl, engineToken } = parsed;
+  if (typeof engineUrl !== 'string' || engineUrl.trim() === '') {
+    return { ok: false, why: 'the serve file has no engineUrl' };
+  }
+  if (typeof engineToken !== 'string' || engineToken.trim() === '') {
+    return { ok: false, why: 'the serve file has no engineToken' };
+  }
+  return { ok: true, engineUrl, engineToken };
+}
+
+/**
+ * The lines with every usable secret replaced by `<redacted>`: a secret that is not a string, or is empty, is ignored.
+ * Used on the DIAG lines so a token never reaches the printed output.
+ *
+ * @param {string[]} lines
+ * @param {unknown[]} secrets
+ * @returns {string[]} a new array
+ */
+export function redactedLines(lines, secrets) {
+  const usable = secrets.filter((secret) => typeof secret === 'string' && secret !== '');
+  return lines.map((line) => usable.reduce((text, secret) => text.split(secret).join('<redacted>'), line));
+}
+
+/**
  * java-real-one-server: exactly one line of the process list (`ps -eo args`, one process per line) is a Java runtime line
- * (its first word ends in java) and names the engine jar. The check's own `ps -eo` line is not counted; a non-Java line that
- * only mentions the jar path (an editor holding the file) is not counted either.
+ * (its first word ends in java), names the engine jar and holds the whole word --lsp (the engine started as the bridge). The check's
+ * own `ps -eo` line is not counted; a non-Java line that only mentions the jar path (an editor holding the file) is not counted either.
  *
  * @param {{ processList: string, engineJar: string }} options
  * @returns {string} the READ line
@@ -19,8 +59,8 @@ export function realServerReading({ processList, engineJar }) {
   const count = processList
     .split('\n')
     .filter((line) => !line.includes('ps -eo'))
-    .filter((line) => line.includes(engineJar) && firstWord(line).endsWith('java')).length;
-  return verdict('java-real-one-server', count === 1 ? null : `${count} processes name the engine jar ${engineJar}`);
+    .filter((line) => line.includes(engineJar) && firstWord(line).endsWith('java') && /(^|\s)--lsp(\s|$)/.test(line)).length;
+  return verdict('java-real-one-server', count === 1 ? null : `${count} processes name the engine jar ${engineJar} as the bridge (--lsp)`);
 }
 
 /**
@@ -86,12 +126,20 @@ export function javaProgramPath({ javaHome, pathText, exists }) {
 
 /**
  * The user settings that point the jawata-java extension at the real engine: the given java program (an absolute path, so the
- * app's own PATH is not needed), the engine jar, and --lsp, as launch.ts requires.
+ * app's own PATH is not needed), the engine jar, and --lsp, as launch.ts requires. The engine's --lsp is a bridge to a resident engine,
+ * so the env carries the address and the key of that engine (JAWATA_URL, JAWATA_KEY); neither goes into the args.
  *
  * @param {string} jar the engine jar path
  * @param {string} javaPath the absolute path of the java program
- * @returns {{ 'jawataJava.server': { command: string, args: string[] } }} the settings object
+ * @param {{ engineUrl: string, engineToken: string }} serve the resident engine's address and key, from serveReading
+ * @returns {{ 'jawataJava.server': { command: string, args: string[], env: { JAWATA_URL: string, JAWATA_KEY: string } } }} the settings
  */
-export function realServerSettings(jar, javaPath) {
-  return { 'jawataJava.server': { command: javaPath, args: ['-jar', jar, '--lsp'] } };
+export function realServerSettings(jar, javaPath, serve) {
+  return {
+    'jawataJava.server': {
+      command: javaPath,
+      args: ['-jar', jar, '--lsp'],
+      env: { JAWATA_URL: serve.engineUrl, JAWATA_KEY: serve.engineToken },
+    },
+  };
 }
