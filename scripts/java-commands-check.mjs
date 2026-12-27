@@ -19,6 +19,7 @@
 //  - engineSymbolsOf is a copy of java-maven-check.mjs's workspace/symbol read, with the constants it uses; it ends its bridge by
 //    closing the bridge's stdin, never by a signal.
 //  - the snippets prefix is read from snippets/java.json of the copy (the first prefix in that file).
+//  - the debug port is a free port chosen at start and waited for up to 120000 ms (window-profile.mjs freePort and waitForDebugPort).
 import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -28,7 +29,8 @@ import { makeStandInPath, assertNoRealAgent } from './agent-path.mjs';
 import { serveReading, realServerSettings } from './java-real-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogButtons, dialogAction, pathFieldIn, dialogClosed } from './comments-reads.mjs';
-import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
+import { makeRunFolders, removeRunFolders, stopApp, freePort, waitForDebugPort } from './window-profile.mjs';
+import { appFailureBlock } from './window-reads.mjs';
 import {
   toastReading, moduleInfoReading, pasteReading, snippetReading,
   runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading,
@@ -48,8 +50,6 @@ const PASTE_SRC = join(SHOTS, 'paste-src');
 const EXTRA_LIBS = join(SHOTS, 'extra-libs');
 const PLUGINS_COPY = '/tmp/28l-java-commands-check/plugins-copy';
 const SERVE_JSON = '/tmp/c4-live/serve.json';
-const DEBUG_PORT = 9351;
-const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const DEADLINE_MS = 900 * 1000;
 const COMMAND_IDS = [
@@ -465,11 +465,13 @@ async function startApp({ folders, standIn, engineJar, javaCommand, serve, works
   mkdirSync(configDir, { recursive: true });
   writeFileSync(join(configDir, 'settings.json'), JSON.stringify(realServerSettings(engineJar, javaCommand, serve)));
   const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
-  const args = launchArgumentsWithPlugins(commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, workspace), PLUGINS_COPY);
-  const logFd = openSync(join(SHOTS, `app-${basename(folders.home)}.log`), 'w');
+  const port = await freePort();
+  const args = launchArgumentsWithPlugins(commentsLaunchArguments(ROOT, port, folders.profile, workspace), PLUGINS_COPY);
+  const logPath = join(SHOTS, `app-${basename(folders.home)}.log`);
+  const logFd = openSync(logPath, 'w');
   const child = spawn(ELECTRON, [...args, '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
   closeSync(logFd);
-  return { child };
+  return { child, url: `http://127.0.0.1:${port}`, logPath };
 }
 
 async function main() {
@@ -513,8 +515,14 @@ async function main() {
     const standIn = makeStandInPath(folders.home);
     assertNoRealAgent(standIn, standIn);
     app = await startApp({ folders, standIn, engineJar, javaCommand, serve, workspace: PROJECT });
+    const started = await waitForDebugPort({ url: app.url, hasEnded: () => app.child.exitCode !== null || app.child.signalCode !== null, timeoutMs: 120000, pollMs: 500 });
+    if (!started.ok) {
+      console.log(`FAIL java-commands-check: the app did not open its debug port (${started.reason})`);
+      for (const line of appFailureBlock(app.child.exitCode, app.child.signalCode, readFileSync(app.logPath, 'utf8'))) console.log(line);
+      return 2;
+    }
     writeFileSync(join(PROJECT, 'src', 'main', 'java', 'demo', 'a', 'Added.java'), 'package demo.a;\npublic class Added {}\n');
-    const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
+    const browser = await puppeteer.default.connect({ browserURL: app.url, defaultViewport: null });
     const pages = await browser.pages();
     const page = pages[0];
     await sleep(3000);
