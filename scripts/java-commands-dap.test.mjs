@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { driveFunctionBreakpoints, driveRestart, driveTerminate, findControl } from './java-commands-dap.mjs';
 
 const SOURCE = readFileSync(new URL('./java-commands-dap.mjs', import.meta.url), 'utf8');
 const REQUESTS = ['attach', 'pause', 'terminate', 'restart', 'exception-breakpoints', 'function-breakpoints'];
@@ -87,4 +88,126 @@ test('the debug target is started only when at least one request is selected', (
   const check = SOURCE.indexOf('REQUESTS.some(');
   assert.ok(check > 0, 'no check that some request is selected');
   assert.ok(check < SOURCE.indexOf('spawn('), 'the target is started before the check');
+});
+
+// Behaviour tests on a stand-in page: `document` is set to the elements the test gives, the keys and clicks are recorded, and
+// onClick changes the page after a click, as Theia does. The waits are short, so a test that polls ends in its docMs.
+const WAIT = { settleMs: 0, pollMs: 1, docMs: 50 };
+const noSleep = async () => {};
+
+/** A control of the page: its title and the classes Theia gives it (theia-mod-disabled when greyed), drawn at one place. */
+function control(title, { disabled = false } = {}) {
+  const classes = disabled ? ['theia-mod-disabled'] : [];
+  return {
+    classes,
+    getAttribute: (name) => (name === 'title' ? title : null),
+    classList: { contains: (c) => classes.includes(c) },
+    getBoundingClientRect: () => ({ x: 10, y: 20, width: 10, height: 10 }),
+  };
+}
+
+/** A stand-in page over the given elements and page text; `onClick` runs after each click with the page state. */
+function standInPage({ elements = [], text = '', onClick = () => {} } = {}) {
+  const keys = [];
+  const clicks = [];
+  const state = { elements, text };
+  globalThis.document = {
+    querySelectorAll: () => state.elements,
+    querySelector: () => null,
+    get body() { return { innerText: state.text }; },
+  };
+  const page = {
+    evaluate: async (fn, ...args) => fn(...args),
+    keyboard: {
+      down: async (key) => { keys.push(['down', key]); },
+      up: async (key) => { keys.push(['up', key]); },
+      press: async (key) => { keys.push(['press', key]); },
+      type: async (text) => { keys.push(['type', text]); },
+    },
+    mouse: { click: async (x, y) => { clicks.push([x, y]); onClick(state); } },
+  };
+  return { page, keys, clicks, state };
+}
+
+// (a) A greyed control is not on the page for findControl; the same control not greyed gives its centre.
+test('findControl answers null for a control greyed with theia-mod-disabled and its centre when it is not greyed', async () => {
+  const greyed = standInPage({ elements: [control('Stop', { disabled: true })] });
+  assert.equal(await findControl(greyed.page, '^Stop'), null);
+  const enabled = standInPage({ elements: [control('Stop')] });
+  assert.deepEqual(await findControl(enabled.page, '^Stop'), { x: 15, y: 25 });
+});
+
+// (b) terminate: the click greys the Stop control and the page text says (Stopped): the session is gone, so the check is ok.
+test('driveTerminate answers ok when the Stop control is greyed and the page text holds (Stopped)', async () => {
+  const stop = control('Stop');
+  const stand = standInPage({
+    elements: [stop],
+    onClick: (state) => { stop.classes.push('theia-mod-disabled'); state.text = 'Loop (Stopped)'; },
+  });
+  const outcome = await driveTerminate({ page: stand.page, sleep: noSleep, wait: WAIT });
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.detail, 'the session is gone from the Debug view');
+});
+
+// (c) terminate: the Stop control stays enabled after the click and the page does not say (Stopped): the check fails.
+test('driveTerminate answers the Stop control is still drawn when the Stop control stays enabled', async () => {
+  const stand = standInPage({ elements: [control('Stop')], text: 'Loop' });
+  const outcome = await driveTerminate({ page: stand.page, sleep: noSleep, wait: WAIT });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.detail, 'the Stop control is still drawn');
+});
+
+// (d) restart: with only a greyed Restart control, the palette keys run (Control+Shift+P and the text) before any click on Restart.
+test('driveRestart runs the palette keys when only a greyed Restart control is on the page', async () => {
+  const stand = standInPage({ elements: [control('Restart', { disabled: true })] });
+  await driveRestart({ page: stand.page, sleep: noSleep, wait: WAIT });
+  assert.ok(stand.keys.some(([kind, value]) => kind === 'press' && value === 'KeyP'), 'Control+Shift+P is not pressed');
+  assert.ok(stand.keys.some(([kind, value]) => kind === 'type' && value === 'Debug: Start Debugging'), 'the palette text is not typed');
+});
+
+// (e) restart: after the click an enabled Pause control shows and the text has no (Stopped): a running session, so ok.
+test('driveRestart answers ok when after the click an enabled Pause control is shown and the text has no (Stopped)', async () => {
+  const stand = standInPage({
+    elements: [control('Restart')],
+    onClick: (state) => { state.elements.push(control('Pause')); },
+  });
+  const outcome = await driveRestart({ page: stand.page, sleep: noSleep, wait: WAIT });
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.detail, 'a running session is shown after the restart');
+});
+
+// (f) restart: a Pause control shows but the text still holds (Stopped): no running session is shown.
+test('driveRestart answers no session shown after the restart when the text still holds (Stopped)', async () => {
+  const stand = standInPage({
+    elements: [control('Restart')],
+    onClick: (state) => { state.elements.push(control('Pause')); state.text = 'Loop (Stopped)'; },
+  });
+  const outcome = await driveRestart({ page: stand.page, sleep: noSleep, wait: WAIT });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.detail, 'no session shown after the restart');
+});
+
+// (g) function-breakpoints: the palette keys and the text of the command come before the name typed.
+test('driveFunctionBreakpoints sends the palette keys and the command text before the name', async () => {
+  const stand = standInPage({ text: 'demo.a.Hello.main' });
+  await driveFunctionBreakpoints({ page: stand.page, sleep: noSleep, wait: WAIT });
+  const command = stand.keys.findIndex(([kind, value]) => kind === 'type' && value === 'Debug: Add Function Breakpoint');
+  const name = stand.keys.findIndex(([kind, value]) => kind === 'type' && value === 'demo.a.Hello.main');
+  assert.ok(command >= 0, 'the command text is not typed');
+  assert.ok(command < name, 'the name is typed before the command');
+});
+
+// (h) function-breakpoints: no click on a control titled Add Function Breakpoint, and no notBuilt answer for it.
+test('driveFunctionBreakpoints neither clicks Add Function Breakpoint nor answers notBuilt', async () => {
+  const stand = standInPage({ elements: [control('Add Function Breakpoint')], text: 'demo.a.Hello.main' });
+  const outcome = await driveFunctionBreakpoints({ page: stand.page, sleep: noSleep, wait: WAIT });
+  assert.equal(stand.clicks.length, 0, 'a control was clicked');
+  assert.equal(outcome.notBuilt, undefined, 'the function breakpoint was answered notBuilt');
+});
+
+// (i) function-breakpoints: the name listed in the page text and no unverified: ok.
+test('driveFunctionBreakpoints answers ok when the page text holds the name and no unverified', async () => {
+  const stand = standInPage({ text: 'demo.a.Hello.main' });
+  const outcome = await driveFunctionBreakpoints({ page: stand.page, sleep: noSleep, wait: WAIT });
+  assert.equal(outcome.ok, true);
 });

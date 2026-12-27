@@ -1,7 +1,7 @@
 // Tests for scripts/java-commands-select.mjs: the --only argument of the Java command window check.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_READ_NAMES, parseOnly } from './java-commands-select.mjs';
+import { ALL_READ_NAMES, parseOnly, prerequisitesOf } from './java-commands-select.mjs';
 import { JAVA_COMMAND_SHORTS } from './java-commands-reads.mjs';
 
 test('no argument gives selected null', () => {
@@ -57,4 +57,26 @@ test('ALL_READ_NAMES has 22 entries and its java-cmd part equals JAVA_COMMAND_SH
   const cmd = ALL_READ_NAMES.filter((name) => name.startsWith('java-cmd-'));
   assert.deepEqual(cmd, [...JAVA_COMMAND_SHORTS.map((entry) => `java-cmd-${entry.short}`), 'java-cmd-snippets']);
   assert.equal(cmd.length, 13);
+});
+
+// A reading that needs another reading driven first (list-source-paths and remove-source-path need add-source-path), and the
+// selection that leaves that prerequisite out of the run.
+test('list-source-paths selected alone needs add-source-path first', () => {
+  assert.deepEqual(prerequisitesOf('list-source-paths', ['java-cmd-list-source-paths']), ['add-source-path']);
+});
+
+test('list-source-paths with add-source-path also selected needs nothing more', () => {
+  assert.deepEqual(prerequisitesOf('list-source-paths', ['java-cmd-list-source-paths', 'java-cmd-add-source-path']), []);
+});
+
+test('remove-source-path selected alone needs add-source-path first', () => {
+  assert.deepEqual(prerequisitesOf('remove-source-path', ['java-cmd-remove-source-path']), ['add-source-path']);
+});
+
+test('compile has no prerequisite and needs nothing', () => {
+  assert.deepEqual(prerequisitesOf('compile', ['java-cmd-compile']), []);
+});
+
+test('everything runs when nothing is selected, so no prerequisite is driven separately', () => {
+  assert.deepEqual(prerequisitesOf('list-source-paths', null), []);
 });

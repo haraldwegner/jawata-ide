@@ -60,3 +60,27 @@ export function bridgePidsOf({ listing, rootPid, engineJar }) {
     .filter(p => /(^|\s)--lsp(\s|$)/.test(p.args) && p.args.includes(engineJar))
     .map(p => p.pid);
 }
+
+/**
+ * Polls the text of the file a paste made until it holds the target package line, or the time limit passes (28l S10c run 9d: the check
+ * read the new file the moment it was listed, and the extension's fix of its package line landed on disk later). Each poll lists the new
+ * files and reads the first one; a text that holds `package <targetPackage>;` is accepted at once. At the limit the last text read is
+ * answered, so a real failure still shows the text it saw; with no new file ever listed the answer is the empty string.
+ *
+ * @param {{ listNew: () => Promise<string[]>, readText: (name: string) => Promise<string>, targetPackage: string, sleep: (ms: number) => Promise<void>, pollMs: number, limitMs: number, now?: () => number }} input the list, the read, the package, the sleep, the interval, the limit and an optional clock
+ * @returns {Promise<string>} the accepted text, or the last text read, or the empty string
+ */
+export async function pollPastedText({ listNew, readText, targetPackage, sleep, pollMs, limitMs, now = Date.now }) {
+  const start = now();
+  const wanted = `package ${targetPackage};`;
+  let last = '';
+  for (;;) {
+    const names = await listNew();
+    if (names.length > 0) {
+      last = await readText(names[0]);
+      if (last.includes(wanted)) return last;
+    }
+    if (now() - start >= limitMs) return last;
+    await sleep(pollMs);
+  }
+}

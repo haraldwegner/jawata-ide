@@ -1,7 +1,7 @@
 // Tests for the waiting and process-tree helpers of the Java window check.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pollUntil, descendantPids, bridgePidsOf } from './java-commands-wait.mjs';
+import { pollUntil, descendantPids, bridgePidsOf, pollPastedText } from './java-commands-wait.mjs';
 
 // A fake clock that advances by the poll interval at each sleep, and a sleep that records its interval.
 function fakeTime() {
@@ -98,4 +98,60 @@ test('bridgePidsOf finds the engine bridge that is a grandchild of the root and 
     '514 1 java --lsp /x/engine.jar',
   ].join('\n');
   assert.deepEqual(bridgePidsOf({ listing, rootPid: 500, engineJar: '/x/engine.jar' }), [511]);
+});
+
+// A fake clock for pollPastedText: the sleep moves the clock on by the interval, so no real time passes.
+function pastedClock() {
+  let now = 0;
+  return { now: () => now, sleep: async (ms) => { now += ms; } };
+}
+
+test('pollPastedText answers the text with the target package, not the first read of a listed file', async () => {
+  const clock = pastedClock();
+  const texts = ['package wrong.place;', 'package wrong.place;', 'package demo.b;'];
+  let reads = 0;
+  const answer = await pollPastedText({
+    listNew: async () => ['Pasted.java'],
+    readText: async () => texts[Math.min(reads++, texts.length - 1)],
+    targetPackage: 'demo.b',
+    sleep: clock.sleep, pollMs: 100, limitMs: 10000, now: clock.now,
+  });
+  assert.equal(answer, 'package demo.b;');
+});
+
+test('pollPastedText answers the last text read when the limit passes with the wrong package, and reads more than once', async () => {
+  const clock = pastedClock();
+  let reads = 0;
+  const answer = await pollPastedText({
+    listNew: async () => ['Pasted.java'],
+    readText: async () => { reads++; return 'package wrong.place;'; },
+    targetPackage: 'demo.b',
+    sleep: clock.sleep, pollMs: 100, limitMs: 1000, now: clock.now,
+  });
+  assert.equal(answer, 'package wrong.place;');
+  assert.ok(reads > 1, `more than one read, was ${reads}`);
+});
+
+test('pollPastedText answers the empty string when no new file is ever listed', async () => {
+  const clock = pastedClock();
+  const answer = await pollPastedText({
+    listNew: async () => [],
+    readText: async () => 'never read',
+    targetPackage: 'demo.b',
+    sleep: clock.sleep, pollMs: 100, limitMs: 1000, now: clock.now,
+  });
+  assert.equal(answer, '');
+});
+
+test('pollPastedText answers the text of a file listed only at the third poll', async () => {
+  const clock = pastedClock();
+  let polls = 0;
+  const answer = await pollPastedText({
+    listNew: async () => (++polls < 3 ? [] : ['Pasted.java']),
+    readText: async () => 'package demo.b;\nclass Pasted {}',
+    targetPackage: 'demo.b',
+    sleep: clock.sleep, pollMs: 100, limitMs: 10000, now: clock.now,
+  });
+  assert.equal(answer, 'package demo.b;\nclass Pasted {}');
+  assert.equal(polls, 3);
 });

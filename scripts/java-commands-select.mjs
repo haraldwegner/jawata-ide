@@ -53,3 +53,18 @@ export function parseOnly(argv) {
   }
   return { ok: true, selected: ALL_READ_NAMES.filter((name) => names.includes(name)) };
 }
+
+// The readings that need another reading driven before them, by short name (the part after java-cmd-): list-source-paths and
+// remove-source-path read the source paths that add-source-path adds, so that one is driven first when the selection leaves it out.
+export const PREREQUISITES = {
+  'list-source-paths': ['add-source-path'],
+  'remove-source-path': ['add-source-path'],
+};
+
+// The prerequisite shorts of `short` that the selection does not name (as java-cmd-<short>), in PREREQUISITES order. A run of everything
+// (selected null) drives them in print order already, so it answers none; a short with no entry answers none.
+export function prerequisitesOf(short, selected) {
+  if (selected === null) return [];
+  if (!Object.hasOwn(PREREQUISITES, short)) return [];
+  return PREREQUISITES[short].filter((prerequisite) => !selected.includes(`java-cmd-${prerequisite}`));
+}

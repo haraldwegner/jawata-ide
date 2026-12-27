@@ -253,6 +253,53 @@ test('settingsContext hands openFolder on to openFolderInPopUp with the page and
   assert.match(block, /openFolder:\s*\(page,\s*folder\)\s*=>\s*openFolderInPopUp\(page,\s*folder\)/);
 });
 
+// The prerequisite drive before a wanted reading (instruction 3 of 28l S10c 12a): it drives the readings a selected one needs, and prints nothing for them.
+test('the driver imports prerequisitesOf from ./java-commands-select.mjs', () => {
+  assert.match(SOURCE, /import \{[^}]*\bprerequisitesOf\b[^}]*\} from '\.\/java-commands-select\.mjs'/);
+});
+
+test('runCommands calls prerequisitesOf(short, SELECTED) before it calls effectReadingOf for the step itself', () => {
+  const start = SOURCE.indexOf('async function runCommands(');
+  const body = SOURCE.slice(start, SOURCE.indexOf('/** The name the runtimes.ts rules', start));
+  const prerequisites = body.indexOf('prerequisitesOf(short, SELECTED)');
+  const step = body.indexOf('const line = await effectReadingOf(');
+  assert.ok(prerequisites >= 0, 'runCommands calls prerequisitesOf(short, SELECTED)');
+  assert.ok(step > prerequisites, 'the prerequisites are driven before the step itself');
+});
+
+test('the prerequisite drive is not passed to reportLine: its loop drives the reading and prints nothing', () => {
+  const start = SOURCE.indexOf('async function runCommands(');
+  const body = SOURCE.slice(start, SOURCE.indexOf('/** The name the runtimes.ts rules', start));
+  const prerequisites = body.indexOf('prerequisitesOf(short, SELECTED)');
+  const step = body.indexOf('const line = await effectReadingOf(');
+  assert.ok(prerequisites >= 0 && step > prerequisites, 'the prerequisite loop is found before the step');
+  const loop = body.slice(prerequisites, step);
+  assert.match(loop, /effectReadingOf\(/, 'the loop drives the prerequisite reading');
+  assert.doesNotMatch(loop, /reportLine\(/, 'the loop prints nothing');
+});
+
+// The paste step waits for the text of the pasted file through pollPastedText (28l S10c run 9d: it read the file the moment it was listed).
+function pasteStepOf() {
+  const start = SOURCE.indexOf("if (short === 'paste') {");
+  return SOURCE.slice(start, SOURCE.indexOf('throw new Error(`no effect reading for', start));
+}
+
+test('the paste step calls pollPastedText and passes demo.b as the target package', () => {
+  const step = pasteStepOf();
+  assert.match(step, /pollPastedText\(/);
+  assert.match(step, /targetPackage: 'demo\.b'/);
+});
+
+test('the paste step no longer calls pollUntil and no longer reads added[0] at once', () => {
+  const step = pasteStepOf();
+  assert.doesNotMatch(step, /pollUntil\(/);
+  assert.doesNotMatch(step, /readFileSync\(join\(bFolder, added\[0\]\)/);
+});
+
+test('the driver imports pollPastedText from ./java-commands-wait.mjs', () => {
+  assert.match(SOURCE, /import \{[^}]*\bpollPastedText\b[^}]*\} from '\.\/java-commands-wait\.mjs'/);
+});
+
 test('the picture helper is defined before the settings block', () => {
   assert.ok(SOURCE.indexOf('const picture = async (page, point)') < SOURCE.indexOf('const settingsContext = {'));
 });

@@ -28,12 +28,16 @@ const LOOP_SOURCE = `public class Loop {
 }
 `;
 
-/** The centre of the first element whose title or aria-label matches the pattern, or null when there is none. */
-async function findControl(page, pattern) {
+/**
+ * The centre of the first enabled element whose title or aria-label matches the pattern, or null when there is none. A greyed control (Theia
+ * gives it the class theia-mod-disabled and keeps it drawn) is not on the page for this check: after a session ends its Stop is greyed, not gone.
+ */
+export async function findControl(page, pattern) {
   return page.evaluate(src => {
     const re = new RegExp(src);
     const el = [...document.querySelectorAll('[title], [aria-label]')]
-      .find(e => re.test(e.getAttribute('title') ?? '') || re.test(e.getAttribute('aria-label') ?? ''));
+      .find(e => !e.classList.contains('theia-mod-disabled')
+        && (re.test(e.getAttribute('title') ?? '') || re.test(e.getAttribute('aria-label') ?? '')));
     if (!el) { return null; }
     const r = el.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -75,36 +79,53 @@ async function drivePause({ page, sleep, wait }) {
   return seen ? { ok: true, detail: 'the call stack shows a frame of the paused thread', point } : { ok: false, detail: 'no stack frame drawn after the pause', point };
 }
 
-/** terminate: the Stop control; the effect is that no session is left in the Debug view. */
-async function driveTerminate({ page, sleep, wait }) {
+/**
+ * terminate: the Stop control; the effect is that no session is left in the Debug view. Gone is an enabled Stop that is no longer on the
+ * page, or the page text saying (Stopped): Theia greys the Stop of an ended session and keeps it drawn, so the grey alone is not the mark.
+ */
+export async function driveTerminate({ page, sleep, wait }) {
   const point = await clickControl(page, '^Stop');
   if (point === null) { return { notBuilt: true }; }
   await sleep(wait.settleMs);
-  const gone = await until(async () => (await findControl(page, '^Stop')) === null, wait, sleep);
+  const gone = await until(async () => {
+    if ((await findControl(page, '^Stop')) === null) { return true; }
+    return page.evaluate(() => (document.body.innerText ?? '').includes('(Stopped)'));
+  }, wait, sleep);
   const error = await errorTextOf(page);
   if (error) { return { ok: false, detail: error, point }; }
   return gone ? { ok: true, detail: 'the session is gone from the Debug view', point } : { ok: false, detail: 'the Stop control is still drawn', point };
 }
 
-/** restart: the Restart control of a session; starts a session from the palette when none is shown. */
-async function driveRestart({ page, sleep, wait }) {
+/** Runs a command of the app from its palette: Control+Shift+P, the command's text, Enter, then a settle of the window. */
+async function runPaletteCommand(page, text, sleep, wait) {
+  await page.keyboard.down('Control');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('KeyP');
+  await page.keyboard.up('Shift');
+  await page.keyboard.up('Control');
+  await page.keyboard.type(text);
+  await page.keyboard.press('Enter');
+  await sleep(wait.settleMs);
+}
+
+/**
+ * restart: the Restart control of a session; starts a session from the palette when no enabled Restart is shown (a greyed one counts as
+ * none). The restart is shown when an enabled Pause control is drawn (a running session) and the page text does not say (Stopped).
+ */
+export async function driveRestart({ page, sleep, wait }) {
   if ((await findControl(page, '^Restart')) === null) {
-    await page.keyboard.down('Control');
-    await page.keyboard.down('Shift');
-    await page.keyboard.press('KeyP');
-    await page.keyboard.up('Shift');
-    await page.keyboard.up('Control');
-    await page.keyboard.type('Debug: Start Debugging');
-    await page.keyboard.press('Enter');
-    await sleep(wait.settleMs);
+    await runPaletteCommand(page, 'Debug: Start Debugging', sleep, wait);
   }
   const point = await clickControl(page, '^Restart');
   if (point === null) { return { notBuilt: true }; }
   await sleep(wait.settleMs);
-  const shown = await until(() => page.evaluate(() => document.querySelectorAll('.theia-debug-session').length > 0), wait, sleep);
+  const shown = await until(async () => {
+    if ((await findControl(page, '^Pause')) === null) { return false; }
+    return page.evaluate(() => !(document.body.innerText ?? '').includes('(Stopped)'));
+  }, wait, sleep);
   const error = await errorTextOf(page);
   if (error) { return { ok: false, detail: error, point }; }
-  return shown ? { ok: true, detail: 'a new session of the same name appears', point } : { ok: false, detail: 'no session shown after the restart', point };
+  return shown ? { ok: true, detail: 'a running session is shown after the restart', point } : { ok: false, detail: 'no session shown after the restart', point };
 }
 
 /** exception-breakpoints: the caught checkbox of the Breakpoints view, clicked; the effect is that it stays checked with no error. */
@@ -130,10 +151,13 @@ async function driveExceptionBreakpoints({ page, sleep, wait }) {
   return checked ? { ok: true, detail: 'the caught exception checkbox is checked and no error is drawn', point } : { ok: false, detail: 'the caught exception checkbox is not checked', point };
 }
 
-/** function-breakpoints: the Add Function Breakpoint control, then the name typed; the effect is the name listed and not unverified. */
-async function driveFunctionBreakpoints({ page, sleep, wait }) {
-  const point = await clickControl(page, '^Add Function Breakpoint');
-  if (point === null) { return { notBuilt: true }; }
+/**
+ * function-breakpoints: the dialog opens by the palette command 'Debug: Add Function Breakpoint' (the Breakpoints view's button is drawn only
+ * while that view is hovered or focused, so a click on it did not open the dialog); then the name typed; the effect is the name listed and
+ * not unverified.
+ */
+export async function driveFunctionBreakpoints({ page, sleep, wait }) {
+  await runPaletteCommand(page, 'Debug: Add Function Breakpoint', sleep, wait);
   await page.keyboard.type('demo.a.Hello.main');
   await page.keyboard.press('Enter');
   await sleep(wait.settleMs);
@@ -142,8 +166,8 @@ async function driveFunctionBreakpoints({ page, sleep, wait }) {
     return text.includes('demo.a.Hello.main') && !/unverified/i.test(text);
   }), wait, sleep);
   const error = await errorTextOf(page);
-  if (error) { return { ok: false, detail: error, point }; }
-  return listed ? { ok: true, detail: 'the function breakpoint demo.a.Hello.main is listed and not unverified', point } : { ok: false, detail: 'the function breakpoint is not listed, or is unverified', point };
+  if (error) { return { ok: false, detail: error }; }
+  return listed ? { ok: true, detail: 'the function breakpoint demo.a.Hello.main is listed and not unverified' } : { ok: false, detail: 'the function breakpoint is not listed, or is unverified' };
 }
 
 /** The six debug requests, in the order their lines are printed; attach has no control and is NOT BUILT. */

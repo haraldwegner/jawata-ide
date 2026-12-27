@@ -34,7 +34,7 @@ import { appFailureBlock } from './window-reads.mjs';
 import { pressChord } from './java-commands-keys.mjs';
 import { serveGate, bridgeGate, startBridgeOf, serverFailureLines } from './java-commands-preflight.mjs';
 import { waitForPaletteRow, clickRevealedNode } from './java-commands-window.mjs';
-import { pollUntil, bridgePidsOf } from './java-commands-wait.mjs';
+import { pollUntil, bridgePidsOf, pollPastedText } from './java-commands-wait.mjs';
 import { POPUP_ACCEPT_LABEL, closePopUp } from './java-commands-popup.mjs';
 import { fixturePom } from './java-commands-fixture.mjs';
 import { waitForExtension } from './java-commands-ready.mjs';
@@ -43,7 +43,7 @@ import {
   runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading, waitForNewToast,
 } from './java-commands-reads.mjs';
 import { runDapChecks } from './java-commands-dap.mjs';
-import { parseOnly } from './java-commands-select.mjs';
+import { parseOnly, prerequisitesOf } from './java-commands-select.mjs';
 import { prepareFormatterFixture, runFormatterSetting } from './java-setting-formatter.mjs';
 import { prepareAnnotationFixture, runAnnotationSetting } from './java-setting-annotation.mjs';
 import { runRuntimesSetting } from './java-setting-runtimes.mjs';
@@ -340,12 +340,25 @@ function settingsTextOf(homeFolder) {
 async function runCommands(page, folders, say, ctx) {
   const started = Date.now();
   const result = [];
+  // the prerequisites driven so far in this call: two readings that need one drive it once
+  const driven = new Set();
   for (const [short, title] of PALETTE) {
     if (!wanted(`java-cmd-${short}`)) continue;
     if (Date.now() - started > DEADLINE_MS) {
       await reportLine(page, short, `FAIL ${short}: not reached before the 900 s limit`);
       result.push(false);
       continue;
+    }
+    // a reading that needs another (list-source-paths needs add-source-path) drives that one first, silently: it prints its own line only when it is wanted
+    for (const prerequisite of prerequisitesOf(short, SELECTED)) {
+      if (driven.has(prerequisite)) continue;
+      driven.add(prerequisite);
+      const entry = PALETTE.find(([name]) => name === prerequisite);
+      try {
+        await effectReadingOf({ short: prerequisite, title: entry?.[1], page, folders, ctx });
+      } catch {
+        // the step goes on: the prerequisite printed nothing and its failure is the step's to report
+      }
     }
     try {
       const line = await effectReadingOf({ short, title, page, folders, ctx });
@@ -476,15 +489,15 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
     const bFolder = join(PROJECT, 'src', 'main', 'java', 'demo', 'b');
     const javaBefore = readdirSync(bFolder).filter(name => name.endsWith('.java'));
     await runPalette(page, title);
-    const polled = await pollUntil({
-      read: async () => readdirSync(bFolder).filter(name => name.endsWith('.java') && !javaBefore.includes(name)),
-      accept: (added) => added.length > 0,
+    // The text is polled until it holds the package line, so a file listed before the fix of its package line is on disk is not read too early (run 9d).
+    const after = await pollPastedText({
+      listNew: async () => readdirSync(bFolder).filter(name => name.endsWith('.java') && !javaBefore.includes(name)),
+      readText: async (name) => readFileSync(join(bFolder, name), 'utf8'),
+      targetPackage: 'demo.b',
       sleep,
       pollMs: WAIT.pollMs,
       limitMs: WAIT.docMs,
     });
-    const added = polled.value;
-    const after = added.length > 0 ? readFileSync(join(bFolder, added[0]), 'utf8') : '';
     return pasteReading({ before, after, targetPackage: 'demo.b' });
   }
   throw new Error(`no effect reading for ${short}`);
