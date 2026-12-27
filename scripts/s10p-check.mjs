@@ -33,7 +33,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
 import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, doorFileReading, servedRefusalLine, seatNamesReading, seatBrainOf, engineRefusalReading, servedStudioSettings, screensRequestText, sseFramesOf, screensAnswerOf, blankBrainChange } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, doorFileReading, servedRefusalLine, seatNamesReading, seatBrainOf, engineRefusalReading, servedStudioSettings, screensRequestText, sseFramesOf, screensAnswerOf, blankBrainChange, workflowRefusalReading, WORKFLOW_REFUSAL_REASONS } from './s10p-reads.mjs';
 import { serveReading } from './java-real-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
@@ -55,6 +55,7 @@ const SERVE_JSON = '/tmp/c4-live/serve.json';
 const SERVED = process.env.S10P_SERVED === '1';
 const TAB_SELECTOR = 'button.tab';
 const SEATS_TAB = 'Seats';
+const WORKFLOW_TAB = 'Workflow';
 
 // The two clauses this build cannot measure, with the cause read from the files named in the comments of this driver.
 const PROFILER_CAUSE = 'the Screens page has no profiler screen (packages/studio-screens/src/App.svelte lines 427-486 list the tabs: Dashboard, Memory, Reporting, Seats, Workflow, Comments when enabled, Settings, Help)';
@@ -163,6 +164,66 @@ function stopStandIn(handoffDir) {
     process.kill(pid, 'SIGTERM');
   } catch {
     // The stand-in has already ended.
+  }
+}
+
+/**
+ * The Workflow tab's own refusal reading: the tab is opened, its Locked button is pressed until it reads Unlocked, the pm box is dragged
+ * onto the developer box inside the Screens frame (the page's own dragstart, dragover and drop run), and the texts of the `.project-error`
+ * elements the page draws are read. Every miss is a FAIL line naming what was not found. Nothing is posted and no engine call is made here.
+ */
+async function workflowRefusal({ frame, page, labels, say }) {
+  const failWith = async (what) => say(`READ seats-refused-reason: FAIL ${what}, the Workflow tab reads ${collapsed(await frameText(frame), 160)}`);
+  const workflowIndex = labels.indexOf(WORKFLOW_TAB);
+  if (workflowIndex === -1) return failWith(`no tab named ${WORKFLOW_TAB}`);
+  const buttons = await frame.$$(TAB_SELECTOR);
+  await buttons[workflowIndex].click();
+  await sleep(WAIT.settleMs);
+  const locked = await frame.evaluate(() => {
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Locked');
+    if (!button) return false;
+    button.click();
+    return true;
+  });
+  if (!locked) return failWith('no Locked button on the Workflow tab');
+  const unlockUntil = Date.now() + WAIT.switchMs;
+  let unlocked = false;
+  while (!unlocked && Date.now() < unlockUntil) {
+    unlocked = await frame.evaluate(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Unlocked'));
+    if (!unlocked) await sleep(WAIT.pollMs);
+  }
+  const dragged = await frame.evaluate((names) => {
+    const boxOf = (name) => [...document.querySelectorAll('.box')].find((box) => box.querySelector('.n')?.textContent.trim() === name);
+    const from = boxOf(names.from);
+    const to = boxOf(names.to);
+    if (!from) return { missing: names.from };
+    if (!to) return { missing: names.to };
+    if (from.getAttribute('draggable') !== 'true') return { notDraggable: true };
+    const data = new DataTransfer();
+    from.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: data }));
+    to.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
+    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    return { dropped: true };
+  }, { from: 'pm', to: 'developer' });
+  if (dragged.missing !== undefined) return failWith(`the ${dragged.missing} box was not found`);
+  if (dragged.notDraggable) {
+    return say(`READ seats-refused-reason: FAIL the pm box is not draggable (the seat has no seat file); the page reads ${collapsed(await frameText(frame), 160)}`);
+  }
+  const readDrawn = () => frame.$$eval('.project-error', (elements) => elements.map((element) => element.textContent));
+  const drawnUntil = Date.now() + WAIT.switchMs;
+  let drawn = await readDrawn();
+  while (!drawn.join(' ').includes(WORKFLOW_REFUSAL_REASONS[0]) && Date.now() < drawnUntil) {
+    await sleep(WAIT.pollMs);
+    drawn = await readDrawn();
+  }
+  say(workflowRefusalReading({ drawn }));
+  // One picture of the window with the page's refusal drawn; a failed screenshot changes nothing else.
+  const shot = join(SHOTS, 's10p-workflow-refusal.png');
+  try {
+    await page.screenshot({ path: shot });
+    say(`PICTURE ${shot}`);
+  } catch {
+    // No picture: the reading above stands.
   }
 }
 
@@ -339,11 +400,12 @@ async function main() {
       // as `<seat name>: <error message>`, which is read after the click. The checkbox is looked for in a wait: the seat lines are
       // drawn once the seat list has come in, which can be after the tab click.
       if (SERVED) {
-        // The served run clicks no seat control: the studio would keep an Enabled change and the engine is not asked (seat_settings.rs lines 687-695).
-        // The refusal clause prints the seat list the engine really returned: each seat as name=brain.
-        const answerText = seatNames === null ? '(no seat list)' : view.seats.map((seat) => `${seat.name}=${seat.brain}`).join(' ');
-        say(servedRefusalLine({ call: `seatsView through the engine's screens route (no seat control is clicked)`, answer: answerText }));
-        say('NOTE seats-engine-refusal is a direct engine call on the screens route (seatChange, a Brain change that names no brain), not a page action');
+        // The Workflow tab's own refusal: the page's Unlock button, then the page's own drag and drop (pm onto developer, a cycle); the page
+        // draws the engine's refusal. Only the page's own events run, inside the Screens frame; the step runs only with a seat list.
+        if (seatNames !== null) {
+          await workflowRefusal({ frame, page, labels, say });
+        }
+        say('NOTE seats-engine-refusal is a second reading, labelled as such: a direct engine call on the screens route (seatChange, a Brain change that names no brain), not a page action');
         if (seatNames === null) {
           say('READ seats-engine-refusal: FAIL no seat to change: the seat list did not read');
         } else {

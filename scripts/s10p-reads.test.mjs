@@ -4,8 +4,9 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, BRAIN_REFUSAL_REASON } from './s10p-reads.mjs';
 import * as served from './s10p-reads.mjs';
+import { workflowRefusalReading, WORKFLOW_REFUSAL_REASONS } from './s10p-reads.mjs';
 
 // The text the Screens frame reads with the Seats tab open and no refusal shown (the page text of the failed job).
 const PAGE_TEXT = 'jawata-ide 1 workspace · 1 project Dashboard Memory Reporting Seats Workflow Comments Settings Help Configuration standin-engine-marker Save as… You type these On standin-seat (//standin) stand-in seat Engines · standin-version (1 running)';
@@ -437,7 +438,7 @@ test('C5g f1b: the window driver no longer passes SERVED_SEAT_NAMES to seatsList
 });
 
 test('C5g f1b: the window driver prints the NOTE seats-engine-refusal line', () => {
-  assert.ok(DRIVER_TEXT().includes('NOTE seats-engine-refusal is a direct engine call on the screens route (seatChange, a Brain change that names no brain), not a page action'));
+  assert.ok(DRIVER_TEXT().includes('NOTE seats-engine-refusal is a second reading, labelled as such: a direct engine call on the screens route (seatChange, a Brain change that names no brain), not a page action'));
 });
 
 // C5h f1: the driver uses the relay settings and the engine's screens route, and prints no value of the serve file.
@@ -459,4 +460,78 @@ test('C5h f1: no printing line of the driver names the engine token or the engin
   for (const line of printing) {
     assert.equal(/engineToken|serve\.engineUrl/.test(line), false, line);
   }
+});
+
+// C5n dev 3: the Workflow tab's own refusal reading (the page draws the engine's refusal of a drop the page made).
+const CYCLE_TEXT = 'pm: its chain of parent never reaches main (a cycle)';
+
+test('C5n dev 3: a drawn refusal holding both reasons reads ok with the drawn text, the cycle text in it', () => {
+  const drawn = ['Error: the engine would refuse this tree: pm: its chain of parent never reaches main (a cycle); chief-engineer: its chain of parent never reaches main (a cycle)'];
+  const line = workflowRefusalReading({ drawn });
+  assert.ok(line.startsWith('READ seats-refused-reason: ok '), line);
+  assert.ok(line.includes(CYCLE_TEXT), line);
+});
+
+test('C5n dev 3: a drawn text with only the tree refusal and no cycle reads FAIL with its first 160 characters', () => {
+  const drawn = ["the engine would refuse this tree: developer: its parent 'x' is no seat"];
+  assert.equal(
+    workflowRefusalReading({ drawn }),
+    `READ seats-refused-reason: FAIL ${collapsed(drawn[0], 160)}`,
+  );
+});
+
+test('C5n dev 3: a drawn text of 400 characters gives a FAIL line whose drawn part is exactly 160 characters', () => {
+  const line = workflowRefusalReading({ drawn: ['x'.repeat(400)] });
+  assert.equal(line, `READ seats-refused-reason: FAIL ${'x'.repeat(160)}`);
+});
+
+test('C5n dev 3: an empty drawn array reads FAIL nothing was drawn in a project-error element', () => {
+  assert.equal(
+    workflowRefusalReading({ drawn: [] }),
+    'READ seats-refused-reason: FAIL nothing was drawn in a project-error element',
+  );
+});
+
+test('C5n dev 3: a drawn text with newlines and double spaces is matched after folding the whitespace', () => {
+  const drawn = ['Error: the engine would refuse this tree:\n  pm: its chain of parent  never reaches main (a cycle);\n chief-engineer: its chain of parent never reaches main (a cycle)'];
+  const line = workflowRefusalReading({ drawn });
+  assert.ok(line.startsWith('READ seats-refused-reason: ok '), line);
+  assert.ok(line.includes(CYCLE_TEXT), line);
+});
+
+test('C5n dev 3: WORKFLOW_REFUSAL_REASONS holds the tree refusal and the pm cycle text', () => {
+  assert.deepEqual(WORKFLOW_REFUSAL_REASONS, ['the engine would refuse this tree', CYCLE_TEXT]);
+});
+
+// C5n dev 3: the served branch reads the Workflow tab's own refusal through the page's drag and drop, and keeps the direct engine line.
+test('C5n dev 3: the driver names workflowRefusalReading, dragstart and drop, and the direct READ seats-engine-refusal line', () => {
+  const text = DRIVER_TEXT();
+  for (const name of ['workflowRefusalReading', 'dragstart', 'drop', 'READ seats-engine-refusal']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test('C5n dev 3: the driver holds none of seatsPageRefusalReading, seatsPostFailedLine, postScript( and callMessage(', () => {
+  const text = DRIVER_TEXT();
+  for (const gone of ['seatsPageRefusalReading', 'seatsPostFailedLine', 'postScript(', 'callMessage(']) {
+    assert.equal(text.includes(gone), false, `the driver still names ${gone}`);
+  }
+});
+
+test('C5n dev 3: the reads module exports neither seatsPageRefusalReading nor seatsPostFailedLine', () => {
+  assert.equal('seatsPageRefusalReading' in served, false);
+  assert.equal('seatsPostFailedLine' in served, false);
+});
+
+// C5n: the page's own refusal reading (the page draws the refusal of a seat change the page sent) and the post-failed line.
+test('C5n: BRAIN_REFUSAL_REASON is the engine reason text', () => {
+  assert.equal(BRAIN_REFUSAL_REASON, 'A brain change names no brain.');
+});
+
+test('C5n: the driver no longer says no seat control is clicked', () => {
+  assert.equal(DRIVER_TEXT().includes('no seat control is clicked'), false);
+});
+
+test("C5n: the driver keeps the direct engine call of seatChange", () => {
+  assert.ok(DRIVER_TEXT().includes("engineScreensCall('seatChange'"));
 });

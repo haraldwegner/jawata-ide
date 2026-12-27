@@ -364,3 +364,33 @@ export function engineRefusalReading({ reply, brainBefore, brainAfter, secrets =
   if (brainAfter !== brainBefore) return fail(`the brain changed: the seat reads ${brainAfter}`);
   return `READ seats-engine-refusal: ok ${redact(err.slice(0, 300))}`;
 }
+
+/**
+ * The reason the engine gives for a Brain change that names no brain: the text of SeatSettingsService.java line 344
+ * (org/jawata/mcp/execution/SeatSettingsService.java, `A brain change names no brain.`).
+ */
+export const BRAIN_REFUSAL_REASON = 'A brain change names no brain.';
+
+/**
+ * The two texts of the engine's refusal of a drop that makes a cycle, as the Workflow tab draws them (the page draws the engine's error message):
+ * `the engine would refuse this tree` is the start of SeatSettingsService#check's text
+ * (/tmp/28i-s3-model/org.jawata.mcp/src/org/jawata/mcp/execution/SeatSettingsService.java, member lines 487-505);
+ * the cycle text is SeatTree#checkTree's (SeatTree.java in the same folder, member lines 229-246).
+ */
+export const WORKFLOW_REFUSAL_REASONS = ['the engine would refuse this tree', 'pm: its chain of parent never reaches main (a cycle)'];
+
+/**
+ * The READ line of the refusal the Workflow tab draws: ok with the drawn text (collapsed, cut to 300 characters) when the joined drawn
+ * text holds every WORKFLOW_REFUSAL_REASONS text; else FAIL with its first 160 characters; FAIL naming that nothing was drawn when it is empty.
+ *
+ * @param {{ drawn: string[] }} input the texts of the `.project-error` elements of the Screens frame
+ * @returns {string}
+ */
+export function workflowRefusalReading({ drawn }) {
+  const text = collapsed(drawn.join(' '), drawn.join(' ').length);
+  if (text === '') return 'READ seats-refused-reason: FAIL nothing was drawn in a project-error element';
+  if (WORKFLOW_REFUSAL_REASONS.every((reason) => text.includes(reason))) {
+    return `READ seats-refused-reason: ok ${text.slice(0, 300)}`;
+  }
+  return `READ seats-refused-reason: FAIL ${text.slice(0, 160)}`;
+}
