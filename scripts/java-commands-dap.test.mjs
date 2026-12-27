@@ -5,18 +5,23 @@ import assert from 'node:assert/strict';
 import { driveFunctionBreakpoints, driveRestart, driveTerminate, findControl } from './java-commands-dap.mjs';
 
 const SOURCE = readFileSync(new URL('./java-commands-dap.mjs', import.meta.url), 'utf8');
-const REQUESTS = ['attach', 'pause', 'terminate', 'restart', 'exception-breakpoints', 'function-breakpoints'];
+const REQUESTS = ['attach', 'pause', 'restart', 'exception-breakpoints', 'function-breakpoints', 'terminate'];
 
 test('the module exports runDapChecks', () => {
   assert.match(SOURCE, /export async function runDapChecks\(/);
 });
 
-test('the six requests are named in the order attach, pause, terminate, restart, exception-breakpoints, function-breakpoints', () => {
+test('the six requests are named in the order attach, pause, restart, exception-breakpoints, function-breakpoints, terminate', () => {
   const positions = REQUESTS.map(r => SOURCE.indexOf(`request: '${r}'`));
   for (const [i, p] of positions.entries()) {
     assert.ok(p >= 0, `request ${REQUESTS[i]} is not named`);
   }
   assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+});
+
+// (b) runDapChecks drives the session requests in the order pause, restart, function-breakpoints, terminate: terminate ends the session.
+test('runDapChecks holds the SESSION_REQUESTS literal in the order pause, restart, function-breakpoints, terminate', () => {
+  assert.ok(SOURCE.includes("['pause', 'restart', 'function-breakpoints', 'terminate']"), 'SESSION_REQUESTS is not in that order');
 });
 
 test('every request name appears in a module that prints dapLine and notBuiltDebugLine lines', () => {
@@ -189,17 +194,17 @@ test('driveRestart answers no session shown after the restart when the text stil
 
 // (g) function-breakpoints: the palette keys and the text of the command come before the name typed.
 test('driveFunctionBreakpoints sends the palette keys and the command text before the name', async () => {
-  const stand = standInPage({ text: 'demo.a.Hello.main' });
+  const stand = standInPage({ text: 'demo.a.Loop.main' });
   await driveFunctionBreakpoints({ page: stand.page, sleep: noSleep, wait: WAIT });
   const command = stand.keys.findIndex(([kind, value]) => kind === 'type' && value === 'Debug: Add Function Breakpoint');
-  const name = stand.keys.findIndex(([kind, value]) => kind === 'type' && value === 'demo.a.Hello.main');
+  const name = stand.keys.findIndex(([kind, value]) => kind === 'type' && value === 'demo.a.Loop.main');
   assert.ok(command >= 0, 'the command text is not typed');
   assert.ok(command < name, 'the name is typed before the command');
 });
 
 // (h) function-breakpoints: no click on a control titled Add Function Breakpoint, and no notBuilt answer for it.
 test('driveFunctionBreakpoints neither clicks Add Function Breakpoint nor answers notBuilt', async () => {
-  const stand = standInPage({ elements: [control('Add Function Breakpoint')], text: 'demo.a.Hello.main' });
+  const stand = standInPage({ elements: [control('Add Function Breakpoint')], text: 'demo.a.Loop.main' });
   const outcome = await driveFunctionBreakpoints({ page: stand.page, sleep: noSleep, wait: WAIT });
   assert.equal(stand.clicks.length, 0, 'a control was clicked');
   assert.equal(outcome.notBuilt, undefined, 'the function breakpoint was answered notBuilt');
@@ -207,7 +212,15 @@ test('driveFunctionBreakpoints neither clicks Add Function Breakpoint nor answer
 
 // (i) function-breakpoints: the name listed in the page text and no unverified: ok.
 test('driveFunctionBreakpoints answers ok when the page text holds the name and no unverified', async () => {
-  const stand = standInPage({ text: 'demo.a.Hello.main' });
+  const stand = standInPage({ text: 'demo.a.Loop.main' });
   const outcome = await driveFunctionBreakpoints({ page: stand.page, sleep: noSleep, wait: WAIT });
   assert.equal(outcome.ok, true);
+});
+
+// (j) function-breakpoints: the name typed is package-qualified demo.a.Loop.main, the class the check's session loads; demo.a.Hello.main is gone.
+test('driveFunctionBreakpoints types demo.a.Loop.main and the file no longer names demo.a.Hello.main', async () => {
+  const stand = standInPage({ text: 'demo.a.Loop.main' });
+  await driveFunctionBreakpoints({ page: stand.page, sleep: noSleep, wait: WAIT });
+  assert.ok(stand.keys.some(([kind, value]) => kind === 'type' && value === 'demo.a.Loop.main'), 'demo.a.Loop.main is not typed');
+  assert.ok(!SOURCE.includes('demo.a.Hello.main'), 'the file still names demo.a.Hello.main');
 });

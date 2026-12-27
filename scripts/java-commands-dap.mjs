@@ -158,26 +158,26 @@ async function driveExceptionBreakpoints({ page, sleep, wait }) {
  */
 export async function driveFunctionBreakpoints({ page, sleep, wait }) {
   await runPaletteCommand(page, 'Debug: Add Function Breakpoint', sleep, wait);
-  await page.keyboard.type('demo.a.Hello.main');
+  await page.keyboard.type('demo.a.Loop.main');
   await page.keyboard.press('Enter');
   await sleep(wait.settleMs);
   const listed = await until(() => page.evaluate(() => {
     const text = document.body.innerText ?? '';
-    return text.includes('demo.a.Hello.main') && !/unverified/i.test(text);
+    return text.includes('demo.a.Loop.main') && !/unverified/i.test(text);
   }), wait, sleep);
   const error = await errorTextOf(page);
   if (error) { return { ok: false, detail: error }; }
-  return listed ? { ok: true, detail: 'the function breakpoint demo.a.Hello.main is listed and not unverified' } : { ok: false, detail: 'the function breakpoint is not listed, or is unverified' };
+  return listed ? { ok: true, detail: 'the function breakpoint demo.a.Loop.main is listed and not unverified' } : { ok: false, detail: 'the function breakpoint is not listed, or is unverified' };
 }
 
 /** The six debug requests, in the order their lines are printed; attach has no control and is NOT BUILT. */
 const REQUESTS = [
   { request: 'attach', drive: null },
   { request: 'pause', drive: drivePause },
-  { request: 'terminate', drive: driveTerminate },
   { request: 'restart', drive: driveRestart },
   { request: 'exception-breakpoints', drive: driveExceptionBreakpoints },
   { request: 'function-breakpoints', drive: driveFunctionBreakpoints },
+  { request: 'terminate', drive: driveTerminate },
 ];
 
 /**
@@ -215,7 +215,7 @@ export async function runDapChecks(context) {
   }
   const child = spawn(javaCommand, ['-cp', targetFolder, 'Loop', join(targetFolder, 'flag')], { stdio: 'ignore' });
   child.on('error', () => {});
-  const SESSION_REQUESTS = ['pause', 'terminate', 'restart', 'function-breakpoints'];
+  const SESSION_REQUESTS = ['pause', 'restart', 'function-breakpoints', 'terminate'];
   const needsSession = SESSION_REQUESTS.some(request => selected(request));
   const session = needsSession
     ? await startDebugSession({ page, sleep, wait, projectFolder: context.projectFolder, flagPath: join(targetFolder, 'flag') })

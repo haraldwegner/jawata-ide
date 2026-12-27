@@ -59,6 +59,20 @@ test('ALL_READ_NAMES has 22 entries and its java-cmd part equals JAVA_COMMAND_SH
   assert.equal(cmd.length, 13);
 });
 
+// (c) the java-dap- entries follow the print order of the debug requests, with terminate last: it ends the session the others need.
+test('the java-dap- entries of ALL_READ_NAMES are attach, pause, restart, exception-breakpoints, function-breakpoints, terminate, terminate last', () => {
+  const dap = ALL_READ_NAMES.filter((name) => name.startsWith('java-dap-'));
+  assert.deepEqual(dap, [
+    'java-dap-attach',
+    'java-dap-pause',
+    'java-dap-restart',
+    'java-dap-exception-breakpoints',
+    'java-dap-function-breakpoints',
+    'java-dap-terminate',
+  ]);
+  assert.equal(dap[dap.length - 1], 'java-dap-terminate');
+});
+
 // A reading that needs another reading driven first (list-source-paths and remove-source-path need add-source-path), and the
 // selection that leaves that prerequisite out of the run.
 test('list-source-paths selected alone needs add-source-path first', () => {
