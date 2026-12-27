@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { serveReading, recordedReading, recordLine, recordSettings, callNamesOf, dispatchComparison, compareLine, compareExitCode, callMessage, callEnvelopeId } from './screens-record-reads.mjs';
+import * as reads from './screens-record-reads.mjs';
 
 const COMPLETE = JSON.stringify({
   engineUrl: 'http://127.0.0.1:1111', engineToken: 'tok', doorUrl: 'http://127.0.0.1:2222', doorKey: 'key', workspace: '/w', pids: [1, 2],
@@ -57,9 +58,9 @@ test('recordSettings gives the exact settings object for the sample arguments', 
 const DRIVER = () => readFileSync(new URL('./screens-record-check.mjs', import.meta.url), 'utf8');
 const MODULE = () => readFileSync(new URL('./screens-record-reads.mjs', import.meta.url), 'utf8');
 
-test('the driver names JAWATA_SCREENS_RECORD, recordSettings(, callNamesOf(, dispatchComparison(, compareLine(, compareExitCode(, stopApp( and dispatched.txt, and never names engineToken', () => {
+test('the driver names JAWATA_SCREENS_RECORD, recordSettings(, callNamesToPost(, dispatchComparison(, compareLine(, compareExitCode(, stopApp( and dispatched.txt, and never names engineToken', () => {
   const text = DRIVER();
-  for (const name of ['JAWATA_SCREENS_RECORD', 'recordSettings(', 'callNamesOf(', 'dispatchComparison(', 'compareLine(', 'compareExitCode(', 'stopApp(', 'dispatched.txt']) {
+  for (const name of ['JAWATA_SCREENS_RECORD', 'recordSettings(', 'callNamesToPost(', 'dispatchComparison(', 'compareLine(', 'compareExitCode(', 'stopApp(', 'dispatched.txt']) {
     assert.ok(text.includes(name), `the driver names ${name}`);
   }
   assert.equal(text.includes('engineToken'), false, 'the driver never names engineToken');
@@ -150,9 +151,64 @@ test('dispatchComparison ignores blank lines and surrounding spaces in the dispa
   assert.deepEqual(comparison.missing, []);
 });
 
-// The envelope of one call: the host frame's listener (webview.js:520, :528) takes { target, channel, data } and hands data on.
-test('callMessage of theme with no args holds, as data, the call with id 1000000 and no args, on the onmessage channel', () => {
-  assert.deepEqual(callMessage(1000000, 'theme', []), { channel: 'onmessage', data: { type: 'call', id: 1000000, name: 'theme', args: [] } });
+// The envelope of one call: the content frame posts { command: 'onmessage', data } to its parent (the outer frame's host.js relays it).
+// Proves: a call message is the onmessage command with the call as its data, and it holds no target and no channel.
+test('callMessage of theme with no args is the onmessage command with the call as data, and holds no target and no channel', () => {
+  const message = callMessage(1000000, 'theme', []);
+  assert.deepEqual(message, { command: 'onmessage', data: { type: 'call', id: 1000000, name: 'theme', args: [] } });
+  assert.equal('target' in message, false);
+  assert.equal('channel' in message, false);
+});
+
+// Proves: screensArgKeysOf reads the name -> keys entries of the TS table: a list with keys, and an empty list.
+test('screens record: screensArgKeysOf of a sample table gives experienceVerb its two keys and theme none', () => {
+  const text = "export const SCREENS_ARG_KEYS = {\n  experienceVerb: ['verb', 'args'],\n  theme: [],\n};";
+  assert.deepEqual(reads.screensArgKeysOf(text), { experienceVerb: ['verb', 'args'], theme: [] });
+});
+
+// Proves: argsFromFixtures gives seatChange its seat and change inputs in the key order of the table, whatever order the inputs hold.
+test('screens record: argsFromFixtures gives seatChange the seat and change inputs in key order', () => {
+  const fixture = JSON.stringify({ calls: { seatChange: { inputs: { change: { x: 1 }, seat: 'architect' } } } });
+  assert.deepEqual(reads.argsFromFixtures('seatChange', [fixture], { seatChange: ['seat', 'change'] }), ['architect', { x: 1 }]);
+});
+
+// Proves: inputs holding only the first key give a one-element list, cut after the last key the inputs hold.
+test('screens record: argsFromFixtures with only the first key held gives a one-element list', () => {
+  const fixture = JSON.stringify({ calls: { seatChange: { inputs: { seat: 'architect' } } } });
+  assert.deepEqual(reads.argsFromFixtures('seatChange', [fixture], { seatChange: ['seat', 'change'] }), ['architect']);
+});
+
+// Proves: a call name that no fixture holds gives no arguments.
+test('screens record: argsFromFixtures of a name no fixture holds gives an empty list', () => {
+  const fixture = JSON.stringify({ calls: { getDashboard: { inputs: {} } } });
+  assert.deepEqual(reads.argsFromFixtures('theme', [fixture], { theme: ['mode'] }), []);
+});
+
+// Proves: callNamesToPost leaves out a studio entry that holds skipped, and keeps the others in file order.
+test('screens record: callNamesToPost leaves out an entry that holds skipped', () => {
+  const text = JSON.stringify({ a: { source: 'studio', ok: true, answer: {} }, b: { skipped: 'no fixture' }, c: { source: 'studio', ok: true, answer: {} } });
+  assert.deepEqual(reads.callNamesToPost(text), ['a', 'c']);
+});
+
+// Proves: the driver reads its arguments from the fixtures folder and its key table, and names the fixtures variable.
+test('screens record: the driver names callNamesToPost, argsFromFixtures, screensArgKeysOf and JAWATA_SCREENS_FIXTURES', () => {
+  const text = DRIVER();
+  for (const name of ['callNamesToPost(', 'argsFromFixtures(', 'screensArgKeysOf(', 'JAWATA_SCREENS_FIXTURES']) {
+    assert.ok(text.includes(name), `the driver names ${name}`);
+  }
+});
+
+// Proves: the driver no longer keeps the webview id, the hand-copied list of argument-free calls, or any NOT BUILT branch.
+test('screens record: the driver no longer names webviewId, NO_ARGUMENT_CALLS or NOT BUILT', () => {
+  const text = DRIVER();
+  for (const name of ['webviewId', 'NO_ARGUMENT_CALLS', 'NOT BUILT']) {
+    assert.equal(text.includes(name), false, `the driver does not name ${name}`);
+  }
+});
+
+// Proves: the driver names no environment switch for the product's own files besides JAWATA_SCREENS_FIXTURES.
+test('screens record: the driver does not name JAWATA_CHAT_SOURCE', () => {
+  assert.equal(DRIVER().includes('JAWATA_CHAT_SOURCE'), false, 'the driver names JAWATA_CHAT_SOURCE');
 });
 
 test('callEnvelopeId of 0 is 1000000 and of 5 is 1000005', () => {

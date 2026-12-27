@@ -14,14 +14,14 @@
 //  - the Hello.java open: File > Open File in the in-app Open pop-up, as java-check.mjs does, then the editor tab is awaited.
 //  - the editor colour spans: `.monaco-editor .view-line span` with the computed colour of each span; the token text is the span's text.
 //  - the breakpoint: a click at the glyph margin of the editor line that holds `System.out.println` (`.margin-view-overlays > div`).
-//  - the debug launch: the command palette (Ctrl+Shift+P), then the typed command `Debug: Start Debugging`, then Enter. If that command is
-//    not in the palette the point prints a FAIL line naming the palette; no other way to start a debug launch is tried.
+//  - the debug launch: F5 (Theia's Start Debugging, bound when no debug session runs) with the editor focused, and the launch.json the
+//    Java folder holds (launchConfigurationText) so Start Debugging finds a configuration; the paused frame is read as before.
 //  - the paused state: an element of class `theia-debug-top-stack-frame` or `debug-top-stack-frame-column` in the page.
 import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine, launchConfigurationText } from './java-real-reads.mjs';
 import { uxLaunchEnvironment, menuItemIn } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -250,6 +250,9 @@ async function main() {
   const folders = makeRunFolders('/tmp');
   const scratch = mkdtempSync('/tmp/java-real-check-');
   const opened = javaFolder(scratch);
+  // The launch.json of the Java folder: Start Debugging finds the jawata configuration instead of asking for one.
+  mkdirSync(join(opened, '.theia'), { recursive: true });
+  writeFileSync(join(opened, '.theia', 'launch.json'), launchConfigurationText(join(opened, 'Hello.java')));
   let child = null;
   let ended = null;
   let logFd = null;
@@ -329,7 +332,7 @@ async function main() {
       results.push(notRunLine('java-real-colours'));
     }
 
-    // The breakpoint is set in the gutter of the line that holds System.out.println, then the debug launch starts from the palette.
+    // The breakpoint is set in the gutter of the line that holds System.out.println, then the debug launch starts with F5 (Start Debugging, with the launch.json written above).
     if (fileOpenLine !== 'READ java-real-file-open: ok') {
       results.push(notRunLine('java-real-debug'));
     } else {
@@ -344,14 +347,7 @@ async function main() {
       });
       if (gutter === null) return realDebugReading({ stopped: false, frameText: 'no editor line holds System.out.println' });
       await page.mouse.click(gutter.x, gutter.y);
-      await page.keyboard.down('Control');
-      await page.keyboard.down('Shift');
-      await page.keyboard.press('KeyP');
-      await page.keyboard.up('Shift');
-      await page.keyboard.up('Control');
-      await page.keyboard.type('Debug: Start Debugging');
-      await sleep(WAIT.settleMs);
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('F5');
       const pausedUntil = Date.now() + WAIT.pausedMs;
       let stopped = false;
       let frameText = '';

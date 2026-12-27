@@ -3,7 +3,7 @@
 import * as monaco from '@theia/monaco-editor-core';
 import { ContainerModule, decorate, injectable } from '@theia/core/shared/inversify';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
-import { languageDefinitions } from '../common/java-decision.js';
+import { languageDefinitions, javaMonarchRules } from '../common/java-decision.js';
 import { LANGUAGE_IDS } from '../common/pinned-lists.js';
 
 class JawataJavaLanguages {
@@ -12,6 +12,7 @@ class JawataJavaLanguages {
     for (const definition of languageDefinitions(LANGUAGE_IDS)) {
       if (!known.includes(definition.id)) {
         monaco.languages.register({ ...definition });
+        if (definition.id === 'java') monaco.languages.setMonarchTokensProvider(definition.id, javaMonarchRules());
       }
     }
   }

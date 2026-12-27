@@ -2,11 +2,10 @@
 // the studio's serve.json into the handoff files, opens the Screens view and clicks every tab. The calls are the names of the studio
 // answers file, in its order. The driver writes the names it dispatched to the dispatched file and compares them with the calls the
 // extension's recorder (JAWATA_SCREENS_RECORD) wrote into the answers file. Prints one READ line and one DIAG line. Stand-in agents only.
-// The posting: each call is sent into the Screens frame as the webview's preload sends a message to its parent window, a window message
-// { target, channel: 'onmessage', data: { type: 'call', id, name, args } } (the host's listener, webview.js:520 and :528; the id of the
-// webview is on the frame element, webview.js:188). Only the calls with no argument are posted, from the list NO_ARGUMENT_CALLS, copied from
-// packages/vscode/src/host/screensArgKeys.ts:10-70 (the names with an empty list). A call with arguments is printed NOT BUILT: its
-// arguments come from the fixtures folder through the old replay's argsOf (packages/vscode/src/test-visual/screensReplay.ts), not yet read here.
+// The posting: each call is posted from the Screens content frame to its parent window as the page's own bridge posts a message,
+// { command: 'onmessage', data: { type: 'call', id, name, args } } (pre/main.js:205; the outer frame's pre/host.js, lines 24-54, relays
+// it to the host with the webview id of its own location). The arguments come from the fixtures folder in the key order of
+// packages/vscode/src/host/screensArgKeys.ts, as the old replay's argsOf did (packages/vscode/src/test-visual/screensReplay.ts).
 // Calls are not replayed through the old scratch plugin, which is gone.
 // Written and syntax-checked, NOT run: no window, no app, no build. The test manager runs it under the window lock.
 //
@@ -18,7 +17,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
-import { callEnvelopeId, callMessage, callNamesOf, compareExitCode, compareLine, dispatchComparison, recordSettings, serveReading } from './screens-record-reads.mjs';
+import { argsFromFixtures, callEnvelopeId, callMessage, callNamesToPost, compareExitCode, compareLine, dispatchComparison, recordSettings, screensArgKeysOf, serveReading } from './screens-record-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -35,11 +34,9 @@ const DEBUG_PORT = 9347;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const DEFAULT_STUDIO_ANSWERS = '/tmp/live-screens-answers.json';
 const DEFAULT_DISPATCHED = '/tmp/c4-live/ide/dispatched.txt';
-// The calls whose parameter list is empty in screensArgKeys.ts (lines 10-70), so their arguments are [] and need no fixture.
-const NO_ARGUMENT_CALLS = ['knowledgeStatus', 'resolutionStatus', 'fieldStatus', 'seatsView', 'conversationBrains', 'engineVersions', 'workflowView',
-  'getDashboard', 'startAllRuntimes', 'stopAllRuntimes', 'reloadAllRuntimes', 'deleteAllProjects', 'permissionsView', 'redetectMcpClientPaths',
-  'downloadOrUpdateJawata', 'getServicesInventory', 'cleanLogs', 'cleanWorkspaces', 'cleanGeneratedData', 'probeServices', 'deploySeats',
-  'workspaceReadability', 'eclipseWorkspaces', 'editorUpdatePrompts', 'javaStatus', 'licenseStatus', 'languageVerticals', 'clangdCheck'];
+// The fixtures of the calls' inputs (the test-resources folder), and the key table of the calls' parameters (screensArgKeys.ts).
+const FIXTURES = process.env.JAWATA_SCREENS_FIXTURES ?? '/tmp/28l-mcp-s6b/org.jawata.mcp.tests/test-resources/screens';
+const ARG_KEYS_TS = '/tmp/28l-chat-merge/packages/vscode/src/host/screensArgKeys.ts';
 const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, loadMs: 8000, replayMs: 480000 };
 const TAB_SELECTOR = 'button.tab';
 const ACTIVE_CLASS = 'active';
@@ -141,7 +138,7 @@ async function main() {
 
   // The studio's calls: the keys of the studio answers file, in its order. A file with no calls is refused before any folder is made.
   const studioText = existsSync(studioAnswersPath) ? readFileSync(studioAnswersPath, 'utf8') : '';
-  const names = callNamesOf(studioText);
+  const names = callNamesToPost(studioText);
   if (names.length === 0) {
     console.log(`READ screens-record: FAIL the studio answers file at ${studioAnswersPath} is missing or holds no calls`);
     return 2;
@@ -213,21 +210,14 @@ async function main() {
       await sleep(WAIT.settleMs);
     }
 
-    // The calls: each studio name is posted into the Screens frame as a window message to the host (see the top comment). The host
-    // answers to the webview id on the frame element; a frame without one posts nothing.
-    const holder = await frame.frameElement();
-    const webviewId = holder ? await holder.evaluate((el) => el.dataset.webviewId ?? '') : '';
+    // The calls: each studio name is posted from the Screens content frame to its parent, which relays it to the host (see the top
+    // comment). The arguments come from the fixtures, in the key order of the key table; no webview id is needed.
+    const fixtureTexts = readdirSync(FIXTURES).filter((file) => file.endsWith('.json')).sort().map((file) => readFileSync(join(FIXTURES, file), 'utf8'));
+    const argKeys = screensArgKeysOf(readFileSync(ARG_KEYS_TS, 'utf8'));
     const dispatched = [];
     for (const [index, name] of names.entries()) {
-      if (!NO_ARGUMENT_CALLS.includes(name)) {
-        console.log(`NOT BUILT: ${name}: its arguments need the fixtures folder through the old replay's argsOf (packages/vscode/src/test-visual/screensReplay.ts), which this driver does not read yet`);
-        continue;
-      }
-      if (webviewId === '') {
-        console.log(`NOT BUILT: ${name}: the Screens frame element holds no webview id (webview.js:188)`);
-        continue;
-      }
-      await frame.evaluate((message) => window.parent.postMessage(message, '*'), { target: webviewId, ...callMessage(callEnvelopeId(index), name, []) });
+      const args = argsFromFixtures(name, fixtureTexts, argKeys);
+      await frame.evaluate((message) => window.parent.postMessage(message, '*'), callMessage(callEnvelopeId(index), name, args));
       dispatched.push(name);
     }
     const dispatchedText = dispatched.map((name) => `${name}\n`).join('');

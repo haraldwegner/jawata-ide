@@ -67,6 +67,21 @@ export function notRunLine(name) {
 }
 
 /**
+ * The text of the launch.json the Java folder holds, so Start Debugging finds a configuration and does not ask for one. The one
+ * configuration is the one the jawata Java extension declares in its package.json (contributes.debuggers, initialConfigurations):
+ * type jawata, request launch, the name `jawata Java: run a main class`, with the program given.
+ *
+ * @param {string} programPath the absolute path of the Java file to run
+ * @returns {string} the launch.json text
+ */
+export function launchConfigurationText(programPath) {
+  return JSON.stringify({
+    version: '0.2.0',
+    configurations: [{ type: 'jawata', request: 'launch', name: 'jawata Java: run a main class', program: programPath }],
+  }, null, 2);
+}
+
+/**
  * The lines with every usable secret replaced by `<redacted>`: a secret that is not a string, or is empty, is ignored.
  * Used on the DIAG lines so a token never reaches the printed output.
  *

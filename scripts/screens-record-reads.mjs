@@ -92,13 +92,59 @@ export function compareLine(comparison, errorText) {
 }
 
 /**
- * The message of one call as the webview's preload sends it into its parent frame: the host's listener (webview.js:520, :528) takes
- * `{ target, channel, data }`, adds nothing, and hands `data` on when `channel` is `onmessage` (webview.js:60). This returns the
- * channel and the data; the driver adds `target`, the id of the webview (webview.js:188). `data` is the call the page's bridge reads
+ * The message of one call as the content frame posts it to its parent: `{ command: 'onmessage', data }`, the shape the page's
+ * acquireVsCodeApi().postMessage sends (pre/main.js:205). The outer frame's pre/host.js (lines 24-54) takes it from the child frame and
+ * re-posts it with the webview id of its own location, so the driver adds no id. `data` is the call the page's bridge reads
  * (screensBridge.ts:28-37, :100-110): `{ type: 'call', id, name, args }`.
  */
 export function callMessage(id, name, args) {
-  return { channel: 'onmessage', data: { type: 'call', id, name, args } };
+  return { command: 'onmessage', data: { type: 'call', id, name, args } };
+}
+
+/**
+ * The names of the studio answers that are to be posted: the keys of the JSON object in the studio answers text, in file order, whose entry
+ * holds no `skipped`. A non-object entry counts as holding none. [] for text that is not a JSON object.
+ */
+export function callNamesToPost(studioText) {
+  const object = parsedObject(studioText);
+  if (object === null) return [];
+  return Object.keys(object).filter((name) => !Object.prototype.hasOwnProperty.call(object[name] ?? {}, 'skipped'));
+}
+
+/**
+ * The key table of screensArgKeys.ts from its text: an object of name -> keys, read from each entry of the form `name: ['key', 'key']`
+ * (an empty list for a call with no argument). Lines that are not such an entry are left out.
+ */
+export function screensArgKeysOf(tsText) {
+  const keys = {};
+  for (const line of tsText.split('\n')) {
+    const entry = /^\s*([A-Za-z_][A-Za-z0-9_]*):\s*\[([^\]]*)\],?\s*$/.exec(line);
+    if (entry) keys[entry[1]] = [...entry[2].matchAll(/'([^']*)'/g)].map((match) => match[1]);
+  }
+  return keys;
+}
+
+/**
+ * The positional arguments of one call, as the old replay gave them (screensReplay.ts argsOf): the inputs of the call in the first
+ * fixture text holding calls.<name> (the caller passes the texts in file-name order), in the order of argKeys[name], cut after the last
+ * key the inputs hold. [] when no fixture holds the call.
+ */
+export function argsFromFixtures(name, fixtureTexts, argKeys) {
+  let inputs = {};
+  for (const text of fixtureTexts) {
+    const parsed = parsedObject(text);
+    const call = parsed?.calls?.[name];
+    if (call) {
+      inputs = call.inputs ?? {};
+      break;
+    }
+  }
+  const keys = argKeys[name] ?? [];
+  let last = -1;
+  keys.forEach((key, index) => {
+    if (Object.prototype.hasOwnProperty.call(inputs, key)) last = index;
+  });
+  return keys.slice(0, last + 1).map((key) => inputs[key]);
 }
 
 /** The id of the call at position `index` in the studio's list: 1000000 plus the index, so no id collides with the page's own, which count from 1 (packages/vscode/src/webview/screens.ts, `let nextId = 1`). */

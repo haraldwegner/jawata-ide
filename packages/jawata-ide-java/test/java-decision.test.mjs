@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isBlocked, languageDefinitions, pluginIdOf, routerConfigFor } from '../src/common/java-decision.js';
 import { LANGUAGE_IDS, RIVAL_EXTENSIONS } from '../src/common/pinned-lists.js';
+import * as decision from '../src/common/java-decision.js';
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = join(PKG, '..', '..');
@@ -21,6 +22,73 @@ function filesUnder(folder) {
   }
   return out;
 }
+
+// The colour tokenizer: javaTokenize runs the rules of javaMonarchRules on one line (the test's own interpreter, see java-decision.js).
+const significant = (tokens) => tokens.filter((t) => t.token !== 'white');
+
+// Proves: the keywords and the capitalised class name of a declaration are tokens of their own kinds, and the brace is a delimiter.
+test('C5c colour: javaTokenize of public class Hello { gives keyword, keyword, type identifier and delimiter tokens', () => {
+  const { tokens } = decision.javaTokenize(decision.javaMonarchRules(), 'public class Hello {');
+  assert.deepEqual(significant(tokens), [
+    { text: 'public', token: 'keyword.java' },
+    { text: 'class', token: 'keyword.java' },
+    { text: 'Hello', token: 'type.identifier.java' },
+    { text: '{', token: 'delimiter.java' },
+  ]);
+});
+
+// Proves: a capitalised type name and a lower-case name are different token names, so the editor can colour them differently.
+test('C5c colour: javaTokenize of String[] args gives String a type identifier and args an identifier', () => {
+  const { tokens } = decision.javaTokenize(decision.javaMonarchRules(), 'String[] args');
+  assert.ok(tokens.some((t) => t.text === 'String' && t.token === 'type.identifier.java'), JSON.stringify(tokens));
+  assert.ok(tokens.some((t) => t.text === 'args' && t.token === 'identifier.java'), JSON.stringify(tokens));
+});
+
+// Proves: a string literal is one string token that keeps its quote content.
+test('C5c colour: javaTokenize of a call with a string literal gives the literal as one string token', () => {
+  const { tokens } = decision.javaTokenize(decision.javaMonarchRules(), 'System.out.println("hello");');
+  assert.ok(tokens.some((t) => t.text === '"hello"' && t.token === 'string.java'), JSON.stringify(tokens));
+});
+
+// Proves: a hexadecimal number is one number token, and a line comment is one comment token.
+test('C5c colour: javaTokenize of int n = 0x1F; // note gives 0x1F a number token and the comment one comment token', () => {
+  const { tokens } = decision.javaTokenize(decision.javaMonarchRules(), 'int n = 0x1F; // note');
+  assert.ok(tokens.some((t) => t.text === '0x1F' && t.token === 'number.java'), JSON.stringify(tokens));
+  assert.ok(tokens.some((t) => t.text === '// note' && t.token === 'comment.java'), JSON.stringify(tokens));
+});
+
+// Proves: a block comment that starts on one line carries its state to the next line, where it ends and the code after it is tokenized.
+test('C5c colour: a block comment carries its state across two lines and the code after its end is tokenized', () => {
+  const rules = decision.javaMonarchRules();
+  const first = decision.javaTokenize(rules, '/* start');
+  assert.equal(first.state, 'comment');
+  assert.ok(significant(first.tokens).every((t) => t.token === 'comment.java'), JSON.stringify(first.tokens));
+  const second = decision.javaTokenize(rules, 'end */ int x;', first.state);
+  assert.equal(second.state, 'root');
+  assert.ok(significant(second.tokens).filter((t) => t.text.includes('end')).every((t) => t.token === 'comment.java'), JSON.stringify(second.tokens));
+  assert.ok(second.tokens.some((t) => t.text === 'int' && t.token === 'keyword.java'), JSON.stringify(second.tokens));
+});
+
+// Proves: the rules object is plain data: it serialises to JSON with no function in it, and its keyword list survives the round trip.
+test('C5c colour: the rules object serialises to JSON without functions and keeps its keyword list', () => {
+  const rules = decision.javaMonarchRules();
+  const json = JSON.stringify(rules);
+  assert.equal(json.includes('function'), false);
+  assert.deepEqual(JSON.parse(json).keywords, rules.keywords);
+});
+
+// Proves: the language definition of java is unchanged by the tokenizer.
+test('C5c colour: languageDefinitions of java is the same definition as before', () => {
+  assert.deepEqual(decision.languageDefinitions(['java']), [{ id: 'java', extensions: ['.java'], aliases: ['Java', 'java'] }]);
+});
+
+// Proves: the frontend module sets the tokenizer for java and still registers the language with Monaco.
+test('C5c colour: the frontend module names setMonarchTokensProvider and javaMonarchRules and still names monaco.languages.register', () => {
+  const source = text('src/browser/java-frontend-module.js');
+  for (const name of ['setMonarchTokensProvider', 'javaMonarchRules', 'monaco.languages.register']) {
+    assert.ok(source.includes(name), `the frontend module names ${name}`);
+  }
+});
 
 test('isBlocked is true for redhat.java in any case and false for jawata.jawata-java', () => {
   assert.equal(isBlocked('redhat.java', ['redhat.java']), true);

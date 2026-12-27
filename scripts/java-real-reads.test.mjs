@@ -185,6 +185,51 @@ test('java-real-check.mjs takes the file-open picture before the colours picture
   assert.ok(text.indexOf("shot(page, 'file-open')") < text.indexOf("shot(page, 'colours')"), 'the file-open picture is not before the colours picture');
 });
 
+// The launch configuration of the debug point: the launch.json the Java folder holds, so Start Debugging finds a configuration.
+const PACKAGE_JSON_PATH = '/tmp/28l-chat-merge/packages/vscode-java/package.json';
+const packageJsonPresent = (() => {
+  try {
+    readFileSync(PACKAGE_JSON_PATH, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+test('debug launch: launchConfigurationText parses as JSON with version 0.2.0', () => {
+  const parsed = JSON.parse(reads.launchConfigurationText('/x/Hello.java'));
+  assert.equal(parsed.version, '0.2.0');
+});
+
+test('debug launch: launchConfigurationText has one jawata launch configuration whose program is the path given', () => {
+  const configurations = JSON.parse(reads.launchConfigurationText('/x/Hello.java')).configurations;
+  assert.equal(configurations.length, 1);
+  assert.equal(configurations[0].type, 'jawata');
+  assert.equal(configurations[0].request, 'launch');
+  assert.equal(configurations[0].program, '/x/Hello.java');
+});
+
+test('debug launch: the configuration name is the one the jawata Java extension declares',
+  { skip: packageJsonPresent ? false : `${PACKAGE_JSON_PATH} is absent, the name cannot be compared` }, () => {
+    const declared = JSON.parse(readFileSync(PACKAGE_JSON_PATH, 'utf8')).contributes.debuggers
+      .find((d) => d.type === 'jawata').initialConfigurations.find((c) => c.request === 'launch').name;
+    assert.equal(JSON.parse(reads.launchConfigurationText('/x/Hello.java')).configurations[0].name, declared);
+  });
+
+test('debug launch: java-real-check.mjs writes the launch.json through launchConfigurationText into the .theia folder of the Java folder', () => {
+  const text = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(text.includes('launchConfigurationText('), 'the driver does not write the launch configuration');
+  assert.ok(text.includes("'.theia'"), 'the driver does not name the .theia folder');
+  assert.ok(text.includes('launch.json'), 'the driver does not name launch.json');
+});
+
+test('debug launch: the debug point presses F5, not the palette command', () => {
+  const text = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(text.includes("keyboard.press('F5')"), 'the debug point does not press F5');
+  assert.equal(text.includes('Debug: Start Debugging'), false, 'the palette command is still typed');
+  assert.equal(text.includes("keyboard.press('KeyP')"), false, 'the palette key is still pressed');
+});
+
 test('serveReading: text that is not JSON reads not ok, saying it is not JSON', () => {
   const result = serveReading('engineUrl=http://127.0.0.1:41111');
   assert.equal(result.ok, false);
