@@ -303,15 +303,65 @@ export function lspAnswerOf(stdoutText, id) {
  * @param {{ symbols: unknown, projectName: string }} input the symbols of the answer (null or undefined when there is none)
  * @returns {string} the READ line
  */
-export function mavenEngineAnswerReading({ symbols, projectName }) {
-  if (!Array.isArray(symbols)) {
-    return 'READ java-maven-engine-answer: FAIL no answer from the engine to workspace/symbol';
-  }
-  const found = symbols.find((symbol) => typeof symbol?.name === 'string' && symbol.name.includes('App')
-    && typeof symbol.location?.uri === 'string' && symbol.location.uri.includes(`/${projectName}/`));
+export function mavenEngineAnswerReading({ symbols, projectName, asks, waitedMs, bridgeStderr, secrets = [] }) {
+  const redact = (text) => secrets.reduce((acc, secret) => (secret ? acc.split(secret).join('<redacted>') : acc), text);
+  const found = appUnder(symbols, projectName);
   if (found !== undefined) {
-    return `READ java-maven-engine-answer: ok ${found.name} ${found.location.uri}`;
+    return redact(`READ java-maven-engine-answer: ok ${found.name} ${found.location.uri}`);
+  }
+  if (!Array.isArray(symbols)) {
+    return redact(failLine('READ java-maven-engine-answer: FAIL no answer from the engine to workspace/symbol', { asks, waitedMs, bridgeStderr }));
   }
   const first = String(symbols[0]?.name ?? 'none').slice(0, 160);
-  return `READ java-maven-engine-answer: FAIL the engine answered ${symbols.length} symbols, the first is ${first}, none is App under /${projectName}/`;
+  return redact(failLine(`READ java-maven-engine-answer: FAIL the engine answered ${symbols.length} symbols, the first is ${first}, none is App under /${projectName}/`, { asks, waitedMs, bridgeStderr }));
+}
+
+/**
+ * The first symbol named App (or whose name contains App) whose location uri contains `/<projectName>/`, or undefined.
+ *
+ * @param {unknown} symbols the symbols of the answer
+ * @param {string} projectName the created project's name
+ * @returns {{ name: string, location: { uri: string } } | undefined}
+ */
+function appUnder(symbols, projectName) {
+  if (!Array.isArray(symbols)) return undefined;
+  return symbols.find((symbol) => typeof symbol?.name === 'string' && symbol.name.includes('App')
+    && typeof symbol.location?.uri === 'string' && symbol.location.uri.includes(`/${projectName}/`));
+}
+
+/**
+ * The FAIL line with, when the counts are given, ` after <asks> asks over <waitedMs> ms`, and, when the bridge's stderr is not blank,
+ * a second line with its last 300 characters, newlines turned into spaces.
+ *
+ * @param {string} base the FAIL line's words
+ * @param {{ asks: unknown, waitedMs: unknown, bridgeStderr: unknown }} input
+ * @returns {string}
+ */
+function failLine(base, { asks, waitedMs, bridgeStderr }) {
+  const counted = typeof asks === 'number' && typeof waitedMs === 'number' ? ` after ${asks} asks over ${waitedMs} ms` : '';
+  const lines = [`${base}${counted}`];
+  if (typeof bridgeStderr === 'string' && bridgeStderr.trim() !== '') {
+    lines.push(`DIAG java-maven-bridge-stderr: ${bridgeStderr.slice(-300).replace(/\r?\n/g, ' ')}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Whether the engine's answer has settled: its symbols hold the created project's App, so a further ask is not needed.
+ *
+ * @param {{ symbols: unknown, projectName: string }} input
+ * @returns {boolean}
+ */
+export function mavenAnswerSettled({ symbols, projectName }) {
+  return appUnder(symbols, projectName) !== undefined;
+}
+
+/**
+ * Whether the driver asks the engine again: it asks while the elapsed time is below the limit, and waits the interval before each ask.
+ *
+ * @param {{ elapsedMs: number, limitMs: number, intervalMs: number }} input
+ * @returns {{ ask: boolean, waitMs: number }}
+ */
+export function mavenAsksPlan({ elapsedMs, limitMs, intervalMs }) {
+  return { ask: elapsedMs < limitMs, waitMs: intervalMs };
 }

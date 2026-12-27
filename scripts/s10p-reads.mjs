@@ -1,5 +1,6 @@
 // The pure readers of the C5 window check (s10p): they take the text a window shows and the values of the stand-in studio, and answer the READ lines.
 // No file is read here, no process is started and no page is opened.
+import { createHash } from 'node:crypto';
 
 /** The checkbox of a seat line's On label in the Seats tab: the control that changes the seat's state. */
 export const SEAT_CHECKBOX_SELECTOR = '.seat-on input[type="checkbox"]';
@@ -209,50 +210,144 @@ export function seatBrainOf(seatsViewAnswer, seatName) {
 }
 
 /**
- * A brain name the engine does not list: `c5g-no-such-brain`, or `c5g-no-such-brain-2` when some seat already holds the first.
+ * The params of the engine's seatChange call that name no brain: a Brain change to the empty brain, which the engine refuses.
  *
- * @param {unknown} seatsViewAnswer
- * @returns {string}
+ * @param {string} seatName
+ * @returns {{ seat: string, change: { setting: string, brain: string, model: null } }}
  */
-export function unlistedBrainName(seatsViewAnswer) {
-  const seats = seatsViewAnswer !== null && typeof seatsViewAnswer === 'object' && Array.isArray(seatsViewAnswer.seats) ? seatsViewAnswer.seats : [];
-  const held = seats.some((seat) => seat !== null && typeof seat === 'object' && seat.brain === 'c5g-no-such-brain');
-  return held ? 'c5g-no-such-brain-2' : 'c5g-no-such-brain';
+export function blankBrainChange(seatName) {
+  return { seat: seatName, change: { setting: 'brain', brain: '', model: null } };
 }
 
 /**
- * The JSON text of the named arguments of the door's seatChange call: a Brain change to `brainName` for `seatName`.
+ * The frames of a server-sent-events text: blocks end with a blank line, `data:` lines are joined by a newline, an `event:` line is
+ * optional, and a trailing block with no blank line after it stays in `rest`. Same framing as screensTransport.ts sseFrames.
  *
- * @param {string} seatName
- * @param {string} brainName
+ * @param {string | Buffer} buffer the text read so far
+ * @returns {{ frames: { event: string | undefined, data: string }[], rest: string }}
+ */
+export function sseFramesOf(buffer) {
+  const text = (typeof buffer === 'string' ? buffer : buffer.toString('utf8')).replace(/\r\n/g, '\n');
+  const blocks = text.split('\n\n');
+  const rest = blocks.pop();
+  const frames = [];
+  for (const block of blocks) {
+    let event;
+    const data = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    }
+    if (data.length > 0) frames.push({ event, data: data.join('\n') });
+  }
+  return { frames, rest };
+}
+
+/**
+ * The JSON-RPC request text for the engine's screens route: jsonrpc 2.0, the id, the method and the params.
+ *
+ * @param {number} id
+ * @param {string} method
+ * @param {unknown} params
  * @returns {string}
  */
-export function brainChangeBody(seatName, brainName) {
-  return JSON.stringify({ seat: seatName, change: { setting: 'brain', brain: brainName, model: null } });
+export function screensRequestText(id, method, params) {
+  return JSON.stringify({ jsonrpc: '2.0', id, method, params });
+}
+
+/**
+ * The answer to the request with `id` among the frames: { ok, result } for a result, { ok: false, error } with the error message for
+ * an error; undefined when no frame has that id. Frames whose data is not JSON are skipped.
+ *
+ * @param {{ data: string }[]} frames
+ * @param {number} id
+ * @returns {{ ok: true, result: unknown } | { ok: false, error: string } | undefined}
+ */
+export function screensAnswerOf(frames, id) {
+  for (const frame of frames) {
+    let message;
+    try {
+      message = JSON.parse(frame.data);
+    } catch {
+      continue;
+    }
+    if (message === null || typeof message !== 'object' || message.id !== id) continue;
+    if ('error' in message) return { ok: false, error: String(message.error?.message ?? '') };
+    if ('result' in message) return { ok: true, result: message.result };
+  }
+  return undefined;
+}
+
+/**
+ * The handoff id of a folder list: the lowercase hex SHA-256 of the folder strings sorted by their UTF-8 bytes and joined by one newline
+ * (the same as the stand-in's handoffId).
+ *
+ * @param {string[]} folders
+ * @returns {string}
+ */
+export function handoffIdOf(folders) {
+  const sorted = [...folders].sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')));
+  return createHash('sha256').update(sorted.join('\n'), 'utf8').digest('hex');
+}
+
+/**
+ * The answer file of the served studio: ready, with the serve text's engine address and key as url and key, for the given folders.
+ * Not ok, with a why that holds no value, when the serve text is not JSON or holds no string engineUrl or engineToken.
+ *
+ * @param {{ serveText: string, folders: string[] }} input
+ * @returns {{ ok: true, text: string } | { ok: false, why: string }}
+ */
+export function servedHandoffText({ serveText, folders }) {
+  let parsed;
+  try {
+    parsed = JSON.parse(serveText);
+  } catch {
+    return { ok: false, why: 'the serve text is not JSON' };
+  }
+  if (parsed === null || typeof parsed !== 'object' || typeof parsed.engineUrl !== 'string' || typeof parsed.engineToken !== 'string') {
+    return { ok: false, why: 'engineUrl or engineToken is missing or not a string' };
+  }
+  return { ok: true, text: JSON.stringify({ folders, workspace: 'served-engine', url: parsed.engineUrl, key: parsed.engineToken, state: 'ready', message: '' }) };
+}
+
+/**
+ * The settings of a served run: the studio command is the relay program (node, the relay path, the handoff folder, the serve path),
+ * and the agent carries the engine's address and key in its env.
+ *
+ * @param {{ handoffDir: string, nodePath: string, relayPath: string, servePath: string, serve: { engineUrl: string, engineToken: string } }} input
+ * @returns {object}
+ */
+export function servedStudioSettings({ handoffDir, nodePath, relayPath, servePath, serve }) {
+  return {
+    jawataChat: {
+      studio: { command: nodePath, args: [relayPath, handoffDir, servePath], handoffDir },
+      screens: true,
+      agent: { env: { JAWATA_URL: serve.engineUrl, JAWATA_KEY: serve.engineToken } },
+    },
+  };
 }
 
 /** Failure texts that say the engine could not be reached, not that it refused the brain. */
 const UNREACHED = /does not answer|no resident|unreachable|refused the key|timed out|connection|ECONNREFUSED/i;
 
 /**
- * The READ line of the engine's refusal of a brain change made through the studio door. ok only when the door answered 200 with an
- * `err` that is the engine's own (not the studio's `is not a brain a hire can start`, not an unreached engine, not a key refusal), and
- * the seat's brain was not stored. Each secret is shown as `<redacted>`.
+ * The READ line of the engine's refusal of a Brain change that names no brain, made on the screens route. ok only when the engine
+ * answered 200 or 202 with an error text of its own (no result, not an unreached engine) and the seat's brain did not change; every
+ * other case is FAIL with why. Each secret is shown as `<redacted>`.
  *
- * @param {{ doorReply: { status: number, ok?: unknown, err?: unknown }, brainAfter: string, brainName: string, secrets: string[] }} input
+ * @param {{ reply: { status: number, result?: unknown, error?: unknown }, brainBefore: string, brainAfter: string, secrets?: string[] }} input
  * @returns {string}
  */
-export function engineRefusalReading({ doorReply, brainAfter, brainName, secrets }) {
+export function engineRefusalReading({ reply, brainBefore, brainAfter, secrets = [] }) {
   const redact = (text) => secrets.reduce((acc, secret) => (secret ? acc.split(secret).join('<redacted>') : acc), text);
   const fail = (why) => `READ seats-engine-refusal: FAIL ${redact(why)}`;
-  const reply = doorReply ?? {};
-  if (reply.status === 401) return fail('the door refused the key (status 401)');
-  if (reply.status !== 200) return fail(`the door answered status ${reply.status}`);
-  const err = typeof reply.err === 'string' ? reply.err.replace(/\s+/g, ' ').trim() : '';
-  if (err === '') return fail('the door gave no refusal text');
-  if (err.includes('is not a brain a hire can start')) return fail(`the studio refused it itself, not the engine: ${err}`);
+  const status = reply?.status;
+  if (status === 401) return fail('the engine refused the key (status 401)');
+  if (status !== 200 && status !== 202) return fail(`the engine answered status ${status}`);
+  if (reply.result !== undefined) return fail('the engine accepted it: a result came back');
+  const err = typeof reply.error === 'string' ? reply.error.replace(/\s+/g, ' ').trim() : '';
+  if (err === '') return fail('the engine gave no refusal text');
   if (UNREACHED.test(err)) return fail(`the engine did not answer: ${err}`);
-  if (reply.ok !== undefined) return fail('the engine accepted it: the door answered ok');
-  if (brainAfter === brainName) return fail(`the brain is stored: the seat reads ${brainAfter}`);
+  if (brainAfter !== brainBefore) return fail(`the brain changed: the seat reads ${brainAfter}`);
   return `READ seats-engine-refusal: ok ${redact(err.slice(0, 300))}`;
 }

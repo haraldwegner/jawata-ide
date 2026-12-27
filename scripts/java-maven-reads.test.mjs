@@ -453,6 +453,59 @@ test('C5g f2b: the driver writes rootUri from PROJECT_NAME', () => {
   assert.ok(line !== undefined && line.includes('PROJECT_NAME'), `the rootUri line does not use PROJECT_NAME: ${line}`);
 });
 
+// C5h f2: the engine's answer is asked again until it settles, and its failure line says how often and for how long.
+test('C5h f2: mavenAsksPlan asks at once with the interval, and stops at the limit', () => {
+  assert.deepEqual(maven.mavenAsksPlan({ elapsedMs: 0, limitMs: 60000, intervalMs: 2000 }), { ask: true, waitMs: 2000 });
+  assert.equal(maven.mavenAsksPlan({ elapsedMs: 60000, limitMs: 60000, intervalMs: 2000 }).ask, false);
+});
+
+test('C5h f2: mavenAnswerSettled is false for an empty list and for App under another folder, true for App under the created project', () => {
+  const other = { name: 'App', location: { uri: 'file:///tmp/other/src/main/java/demo/App.java' } };
+  assert.equal(maven.mavenAnswerSettled({ symbols: [], projectName: 'demo-maven' }), false);
+  assert.equal(maven.mavenAnswerSettled({ symbols: [other], projectName: 'demo-maven' }), false);
+  assert.equal(maven.mavenAnswerSettled({ symbols: [APP_SYMBOL], projectName: 'demo-maven' }), true);
+});
+
+test('C5h f2: mavenEngineAnswerReading FAIL names the asks and the waited milliseconds', () => {
+  const line = maven.mavenEngineAnswerReading({ symbols: [], projectName: 'demo-maven', asks: 31, waitedMs: 60000, bridgeStderr: '' });
+  assert.ok(line.includes('after 31 asks over 60000 ms'), line);
+});
+
+test('C5h f2: a FAIL with bridge stderr adds a DIAG line holding only the last 300 characters', () => {
+  const stderr = `${'a'.repeat(400)}\nLAST-STDERR-LINE`;
+  const out = maven.mavenEngineAnswerReading({ symbols: [], projectName: 'demo-maven', asks: 2, waitedMs: 4000, bridgeStderr: stderr });
+  const diag = out.split('\n').find((l) => l.startsWith('DIAG java-maven-bridge-stderr: '));
+  assert.ok(diag !== undefined, out);
+  assert.ok(diag.includes('LAST-STDERR-LINE'), diag);
+  assert.equal(diag.includes('a'.repeat(301)), false, 'the DIAG line holds more than 300 characters of the stderr');
+});
+
+test('C5h f2: no secret string appears in any line of the FAIL reading', () => {
+  const out = maven.mavenEngineAnswerReading({ symbols: [], projectName: 'demo-maven', asks: 1, waitedMs: 2000, bridgeStderr: 'boot sekret-token-value', secrets: ['sekret-token-value'] });
+  assert.equal(out.includes('sekret-token-value'), false, out);
+  assert.ok(out.includes('<redacted>'), out);
+});
+
+test('C5h f2: the driver asks again and passes asks, waitedMs and secrets', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  for (const name of ['mavenAsksPlan', 'mavenAnswerSettled', 'engineAskMs', 'secrets:']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+  assert.equal(text.includes('console.log(serve.engine'), false, 'the driver prints the engine URL or key');
+});
+
+// C5h f2b: an answered ask that did not settle is followed by a pause, so the engine is asked about once per WAIT.engineAskMs.
+test('C5h f2b: the driver pauses WAIT.engineAskMs after an answered ask that did not settle', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  const start = text.indexOf('async function engineSymbolsOf');
+  assert.ok(start !== -1, 'the driver has no engineSymbolsOf');
+  const body = text.slice(start, text.indexOf('\n}\n', start));
+  const brk = body.indexOf('|| !plan.ask) break;');
+  const pause = body.indexOf('await sleep(WAIT.engineAskMs)');
+  assert.ok(brk !== -1, 'the break line is not in engineSymbolsOf');
+  assert.ok(pause > brk, 'no await sleep(WAIT.engineAskMs) follows the break line in engineSymbolsOf');
+});
+
 test('C5g f2b: the driver prints no line with the serve key', () => {
   const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
   assert.equal(/(console\.log|say)\([^)]*engineToken/.test(text), false, 'a print names engineToken');

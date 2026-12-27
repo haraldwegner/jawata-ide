@@ -249,9 +249,9 @@ test('C5g f1: SERVED_SEAT_NAMES is pm, developer and tester', () => {
   assert.deepEqual(served.SERVED_SEAT_NAMES, ['pm', 'developer', 'tester']);
 });
 
-test('C5g f1: the window driver names S10P_SERVED, doorFileReading, serveReading, seatNamesReading, doorCall, servedRefusalLine and studio-door.json', () => {
+test('C5g f1: the window driver names S10P_SERVED, doorFileReading, serveReading, seatNamesReading, engineScreensCall, servedRefusalLine and studio-door.json', () => {
   const text = DRIVER_TEXT();
-  for (const name of ['S10P_SERVED', 'doorFileReading', 'serveReading', 'seatNamesReading', 'doorCall', 'servedRefusalLine', 'studio-door.json']) {
+  for (const name of ['S10P_SERVED', 'doorFileReading', 'serveReading', 'seatNamesReading', 'engineScreensCall', 'servedRefusalLine', 'studio-door.json']) {
     assert.ok(text.includes(name), `the driver does not name ${name}`);
   }
 });
@@ -297,55 +297,108 @@ test('C5g f1b: seatBrainOf gives the seat brain, or an empty text for an unknown
   assert.equal(served.seatBrainOf(SEAT_VIEW, 'nobody'), '');
 });
 
-test('C5g f1b: unlistedBrainName is c5g-no-such-brain for a view with other brains', () => {
-  assert.equal(served.unlistedBrainName(SEAT_VIEW), 'c5g-no-such-brain');
+test('C5h f1: blankBrainChange gives the seatChange params that name no brain', () => {
+  assert.deepEqual(served.blankBrainChange('pm'), { seat: 'pm', change: { setting: 'brain', brain: '', model: null } });
 });
 
-test('C5g f1b: brainChangeBody parses to the named seatChange arguments', () => {
-  assert.deepEqual(JSON.parse(served.brainChangeBody('pm', 'c5g-no-such-brain')), {
-    seat: 'pm',
-    change: { setting: 'brain', brain: 'c5g-no-such-brain', model: null },
-  });
-});
+const NO_BRAIN = 'A brain change names no brain.';
 
-test('C5g f1b: engineRefusalReading with the engine reason and the brain not stored reads ok with that text', () => {
+test('C5h f1: engineRefusalReading of status 202 with the engine error and an unchanged brain reads ok with that text', () => {
   assert.equal(
-    served.engineRefusalReading({ doorReply: { status: 200, ok: undefined, err: REFUSED_TEXT }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] }),
-    `READ seats-engine-refusal: ok ${REFUSED_TEXT}`,
+    served.engineRefusalReading({ reply: { status: 202, error: NO_BRAIN }, brainBefore: 'claude-code', brainAfter: 'claude-code', secrets: [] }),
+    `READ seats-engine-refusal: ok ${NO_BRAIN}`,
   );
 });
 
-test('C5g f1b: engineRefusalReading names the studio own refusal as FAIL', () => {
-  const line = served.engineRefusalReading({ doorReply: { status: 200, err: "'c5g-no-such-brain' is not a brain a hire can start (known: claude-code)" }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] });
-  assert.match(line, /^READ seats-engine-refusal: FAIL /);
-  assert.ok(line.includes('studio'), line);
+test('C5h f1: engineRefusalReading reads FAIL when a result came back', () => {
+  assert.match(served.engineRefusalReading({ reply: { status: 202, result: {}, error: NO_BRAIN }, brainBefore: 'a', brainAfter: 'a', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
 });
 
-test('C5g f1b: engineRefusalReading with ok present reads FAIL, the engine accepted it', () => {
-  assert.match(served.engineRefusalReading({ doorReply: { status: 200, ok: {}, err: REFUSED_TEXT }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
+test('C5h f1: engineRefusalReading reads FAIL when the same text is given but the brain changed', () => {
+  assert.match(served.engineRefusalReading({ reply: { status: 202, error: NO_BRAIN }, brainBefore: 'a', brainAfter: 'b', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
 });
 
-test('C5g f1b: engineRefusalReading with the brain stored reads FAIL', () => {
-  assert.match(served.engineRefusalReading({ doorReply: { status: 200, err: REFUSED_TEXT }, brainAfter: 'c5g-no-such-brain', brainName: 'c5g-no-such-brain', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
+test('C5h f1: engineRefusalReading reads FAIL for status 401', () => {
+  assert.match(served.engineRefusalReading({ reply: { status: 401, error: NO_BRAIN }, brainBefore: 'a', brainAfter: 'a', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
 });
 
-test('C5g f1b: engineRefusalReading when the engine does not answer reads FAIL', () => {
-  assert.match(served.engineRefusalReading({ doorReply: { status: 200, err: 'the engine does not answer' }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
+test('C5h f1: engineRefusalReading reads FAIL for an error that says does not answer', () => {
+  assert.match(served.engineRefusalReading({ reply: { status: 202, error: 'the engine does not answer' }, brainBefore: 'a', brainAfter: 'a', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
 });
 
-test('C5g f1b: engineRefusalReading with status 401 reads FAIL', () => {
-  assert.match(served.engineRefusalReading({ doorReply: { status: 401, err: REFUSED_TEXT }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
-});
-
-test('C5g f1b: engineRefusalReading shows a secret inside the err as <redacted>', () => {
-  const line = served.engineRefusalReading({ doorReply: { status: 200, err: `${REFUSED_TEXT} key=sekret-value` }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: ['sekret-value'] });
+test('C5h f1: engineRefusalReading replaces a secret inside the error text by <redacted>', () => {
+  const line = served.engineRefusalReading({ reply: { status: 202, error: `${NO_BRAIN} key=sekret-value` }, brainBefore: 'a', brainAfter: 'a', secrets: ['sekret-value'] });
   assert.equal(line.includes('sekret-value'), false, line);
   assert.ok(line.includes('<redacted>'), line);
 });
 
-test('C5g f1b: the window driver names seatNamesReading, doorCall, engineRefusalReading, brainChangeBody, unlistedBrainName and seatChange', () => {
+// C5h f1: the engine's screens route: the SSE framing, the request text and the answer by id.
+test('C5h f1: sseFramesOf cuts two complete frames and leaves an incomplete third in rest', () => {
+  const text = 'event: message\ndata: {"id":1}\n\ndata: {"id":2}\n\ndata: {"id":3';
+  const out = served.sseFramesOf(text);
+  assert.equal(out.frames.length, 2);
+  assert.equal(out.frames[1].data, '{"id":2}');
+  assert.equal(out.rest, 'data: {"id":3');
+});
+
+test('C5h f1: screensRequestText gives JSON with jsonrpc 2.0, the id, the method and the params', () => {
+  assert.deepEqual(JSON.parse(served.screensRequestText(7, 'seatsView', {})), { jsonrpc: '2.0', id: 7, method: 'seatsView', params: {} });
+});
+
+test('C5h f1: screensAnswerOf finds the result of id 1, the error message of an error frame, and undefined for a missing id', () => {
+  const frames = [
+    { event: 'message', data: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { a: 1 } }) },
+    { event: 'message', data: JSON.stringify({ id: 2, error: { message: NO_BRAIN } }) },
+  ];
+  assert.deepEqual(served.screensAnswerOf(frames, 1), { ok: true, result: { a: 1 } });
+  assert.deepEqual(served.screensAnswerOf(frames, 2), { ok: false, error: NO_BRAIN });
+  assert.equal(served.screensAnswerOf(frames, 9), undefined);
+});
+
+// C5h f1: the relay program and its settings (the stand-in of the studio command).
+test('C5h f1: handoffIdOf of one folder is the SHA-256 hex of that folder, and of two folders is the hash of them sorted and joined by a newline', async () => {
+  const { createHash } = await import('node:crypto');
+  const hex = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+  assert.equal(served.handoffIdOf(['/a']), hex('/a'));
+  assert.equal(served.handoffIdOf(['/b', '/a']), hex('/a\n/b'));
+});
+
+test('C5h f1: servedHandoffText of a serve text with both values is ready with url, key and the folders', () => {
+  const serveText = JSON.stringify({ engineUrl: 'http://127.0.0.1:1111', engineToken: 'tok-value' });
+  const r = served.servedHandoffText({ serveText, folders: ['/a'] });
+  assert.equal(r.ok, true);
+  const parsed = JSON.parse(r.text);
+  assert.equal(parsed.state, 'ready');
+  assert.equal(parsed.url, 'http://127.0.0.1:1111');
+  assert.equal(parsed.key, 'tok-value');
+  assert.deepEqual(parsed.folders, ['/a']);
+});
+
+test('C5h f1: servedHandoffText without engineToken is not ok and its why holds no value', () => {
+  const r = served.servedHandoffText({ serveText: JSON.stringify({ engineUrl: 'http://127.0.0.1:1111' }), folders: ['/a'] });
+  assert.equal(r.ok, false);
+  assert.equal(r.why.includes('http://127.0.0.1:1111'), false, r.why);
+});
+
+test('C5h f1: servedStudioSettings gives the command, the three args in order, the handoff folder and the agent env', () => {
+  const s = served.servedStudioSettings({ handoffDir: '/h', nodePath: '/usr/bin/node', relayPath: '/r.mjs', servePath: '/s.json', serve: { engineUrl: 'U', engineToken: 'T' } });
+  const studio = s.jawataChat.studio;
+  assert.equal(typeof studio.command, 'string');
+  assert.ok(studio.command.length > 0);
+  assert.deepEqual(studio.args, ['/r.mjs', '/h', '/s.json']);
+  assert.equal(studio.handoffDir, '/h');
+  assert.deepEqual(s.jawataChat.agent.env, { JAWATA_URL: 'U', JAWATA_KEY: 'T' });
+});
+
+test('C5h f1: the relay program imports handoffIdOf and servedHandoffText and prints no engineToken or doorKey', () => {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 's10p-served-studio.mjs'), 'utf8');
+  assert.ok(text.includes('handoffIdOf') && text.includes('servedHandoffText'), 'the relay does not name the readers');
+  assert.equal(/console\.log\([^)]*(engineToken|doorKey)/.test(text), false);
+});
+
+test('C5g f1b: the window driver names seatNamesReading, engineScreensCall, engineRefusalReading, blankBrainChange and seatChange', () => {
   const text = DRIVER_TEXT();
-  for (const name of ['seatNamesReading', 'doorCall', 'engineRefusalReading', 'brainChangeBody', 'unlistedBrainName', 'seatChange']) {
+  for (const name of ['seatNamesReading', 'engineScreensCall', 'engineRefusalReading', 'blankBrainChange', 'seatChange']) {
     assert.ok(text.includes(name), `the driver does not name ${name}`);
   }
 });
@@ -355,5 +408,26 @@ test('C5g f1b: the window driver no longer passes SERVED_SEAT_NAMES to seatsList
 });
 
 test('C5g f1b: the window driver prints the NOTE seats-engine-refusal line', () => {
-  assert.ok(DRIVER_TEXT().includes('NOTE seats-engine-refusal is a direct studio door call (seatChange, brain set, with a brain the engine does not list), not a page action'));
+  assert.ok(DRIVER_TEXT().includes('NOTE seats-engine-refusal is a direct engine call on the screens route (seatChange, a Brain change that names no brain), not a page action'));
+});
+
+// C5h f1: the driver uses the relay settings and the engine's screens route, and prints no value of the serve file.
+test('C5h f1: the window driver names servedStudioSettings, engineScreensCall, blankBrainChange, screensRequestText and engineMs', () => {
+  const text = DRIVER_TEXT();
+  for (const name of ['servedStudioSettings', 'engineScreensCall', 'blankBrainChange', 'screensRequestText', 'engineMs']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test('C5h f1: the window driver names no doorCall and no SERVED_SEAT_NAMES', () => {
+  const text = DRIVER_TEXT();
+  assert.equal(text.includes('doorCall'), false, 'the driver still names doorCall');
+  assert.equal(text.includes('SERVED_SEAT_NAMES'), false, 'the driver still names SERVED_SEAT_NAMES');
+});
+
+test('C5h f1: no printing line of the driver names the engine token or the engine URL outside the secrets list', () => {
+  const printing = DRIVER_TEXT().split('\n').filter((line) => /(say|console\.log)\(/.test(line));
+  for (const line of printing) {
+    assert.equal(/engineToken|serve\.engineUrl/.test(line), false, line);
+  }
 });

@@ -10,7 +10,7 @@
 // Written and syntax-checked, NOT run: no window, no build. The test manager runs it under the window lock.
 // SERVED MODE (S10P_SERVED=1): the check runs against the live engine of /tmp/c4-live/serve.json instead of the stand-in studio. It writes
 // studio-door.json (the door of the serve file) into the handoff folder and the agent environment (JAWATA_URL, JAWATA_KEY) into the settings;
-// it starts no stand-in, reads the Seats tab for SERVED_SEAT_NAMES, and clicks no seat control: the refusal clause prints NO REFUSAL POSSIBLE.
+// it starts no stand-in, takes the seat names from the engine's screens route (engineScreensCall), and clicks no seat control.
 // Without S10P_SERVED the stand-in path below is unchanged.
 //
 // The one control clicked that changes anything is the On checkbox of the seat line (SEAT_CHECKBOX_SELECTOR, Seats.tsx lines 198-206);
@@ -33,7 +33,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
 import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, doorFileReading, servedRefusalLine, seatNamesReading, seatBrainOf, unlistedBrainName, brainChangeBody, engineRefusalReading } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, doorFileReading, servedRefusalLine, seatNamesReading, seatBrainOf, engineRefusalReading, servedStudioSettings, screensRequestText, sseFramesOf, screensAnswerOf, blankBrainChange } from './s10p-reads.mjs';
 import { serveReading } from './java-real-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
@@ -49,7 +49,8 @@ const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const STAND_IN = join(ROOT, 'scripts', 's10p-standin.mjs');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000, standInMs: 30000, seatsMs: 20000, doorMs: 15000 };
+const RELAY = join(ROOT, 'scripts', 's10p-served-studio.mjs');
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000, standInMs: 30000, seatsMs: 20000, engineMs: 15000 };
 const SERVE_JSON = '/tmp/c4-live/serve.json';
 const SERVED = process.env.S10P_SERVED === '1';
 const TAB_SELECTOR = 'button.tab';
@@ -64,35 +65,55 @@ const ADAPTER_BUILT = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The studio door of the served run: { url, key } from the serve file, set in main; its key is never printed.
-let DOOR = null;
+// The serve values of the served run ({ engineUrl, engineToken }), set in main; they are never printed.
+let SERVE = null;
+let screensId = 0;
 
 /**
- * One call of the studio door: POST <doorUrl>/call/<name> with the key as a bearer token and the named arguments as JSON.
- * Answers { status, ok, err }; a body that is not JSON gives err as the body text cut to 200 characters.
+ * One call of the engine's screens route: the event stream is opened, the request is posted (202 expected), and the answer with the
+ * same id is read from the stream within WAIT.engineMs; the stream is always aborted at the end. Answers { status, result, error }.
+ * The engine's address and token are never printed.
  *
- * @param {string} name
- * @param {string} bodyText
- * @returns {Promise<{ status: number, ok: unknown, err: unknown }>}
+ * @param {string} method
+ * @param {unknown} params
+ * @returns {Promise<{ status: number, result: unknown, error: string | undefined }>}
  */
-async function doorCall(name, bodyText) {
+async function engineScreensCall(method, params) {
+  screensId += 1;
+  const id = screensId;
+  const conn = `s10p-${process.pid}-${id}`;
+  const headers = { Authorization: `Bearer ${SERVE.engineToken}` };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), WAIT.engineMs);
   try {
-    const response = await fetch(`${DOOR.url}/call/${name}`, {
+    const stream = await fetch(`${SERVE.engineUrl}/screens/events?conn=${conn}`, { headers, signal: controller.signal });
+    const reader = stream.body.getReader();
+    const decoder = new TextDecoder();
+    const post = await fetch(`${SERVE.engineUrl}/screens?conn=${conn}`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${DOOR.key}`, 'Content-Type': 'application/json' },
-      body: bodyText,
-      signal: AbortSignal.timeout(WAIT.doorMs),
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: screensRequestText(id, method, params),
+      signal: controller.signal,
     });
-    const text = await response.text();
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return { status: response.status, ok: undefined, err: text.slice(0, 200) };
+    if (post.status !== 202) return { status: post.status, result: undefined, error: undefined };
+    let pending = '';
+    const frames = [];
+    let answer;
+    while (answer === undefined) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const parsed = sseFramesOf(pending + decoder.decode(value, { stream: true }));
+      pending = parsed.rest;
+      frames.push(...parsed.frames);
+      answer = screensAnswerOf(frames, id);
     }
-    return { status: response.status, ok: parsed.ok, err: parsed.err };
-  } catch (error) {
-    return { status: 0, ok: undefined, err: String(error.message).slice(0, 200) };
+    if (answer === undefined) return { status: 202, result: undefined, error: 'the engine does not answer within the limit' };
+    return answer.ok ? { status: 202, result: answer.result, error: undefined } : { status: 202, result: undefined, error: answer.error };
+  } catch {
+    return { status: 0, result: undefined, error: 'the engine does not answer: the call failed' };
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
   }
 }
 
@@ -167,7 +188,7 @@ async function main() {
       return 2;
     }
     doorText = door.text;
-    DOOR = JSON.parse(doorText);
+    SERVE = serve;
   }
   let puppeteer;
   try {
@@ -205,7 +226,7 @@ async function main() {
     // The stand-in settings start the stand-in studio; the served settings start no studio: the agent carries the engine's address and key,
     // and the handoff folder holds the door file (the studio's handoffDir, read by the Screens page, screensOwners.ts line 66).
     const settings = SERVED
-      ? { jawataChat: { studio: { handoffDir }, screens: true, agent: { env: { JAWATA_URL: serve.engineUrl, JAWATA_KEY: serve.engineToken } } } }
+      ? servedStudioSettings({ handoffDir, nodePath: process.execPath, relayPath: RELAY, servePath: SERVE_JSON, serve })
       : { jawataChat: { studio: { command: process.execPath, args: [STAND_IN, handoffDir, 'none'], handoffDir }, screens: true } };
     writeFileSync(join(configDir, 'settings.json'), JSON.stringify(settings));
     if (SERVED) writeFileSync(join(handoffDir, 'studio-door.json'), doorText, { mode: 0o600 });
@@ -279,9 +300,9 @@ async function main() {
       let view = null;
       let namesReading = null;
       if (SERVED) {
-        const viewReply = await doorCall('seatsView', '{}');
-        view = viewReply.ok;
-        namesReading = seatNamesReading(viewReply.ok);
+        const viewReply = await engineScreensCall('seatsView', {});
+        view = viewReply.result;
+        namesReading = seatNamesReading(viewReply.result);
       }
       const buttons = await frame.$$(TAB_SELECTOR);
       await buttons[seatsIndex].click();
@@ -319,21 +340,20 @@ async function main() {
       // drawn once the seat list has come in, which can be after the tab click.
       if (SERVED) {
         // The served run clicks no seat control: the studio would keep an Enabled change and the engine is not asked (seat_settings.rs lines 687-695).
-        // The refusal clause prints the seat list the door really returned: each seat as name=brain.
+        // The refusal clause prints the seat list the engine really returned: each seat as name=brain.
         const answerText = seatNames === null ? '(no seat list)' : view.seats.map((seat) => `${seat.name}=${seat.brain}`).join(' ');
-        say(servedRefusalLine({ call: `seatsView through the studio door (no seat control is clicked)`, answer: answerText }));
-        // The studio's own call for a Brain change, made directly through the door with a brain the engine does not list.
-        say('NOTE seats-engine-refusal is a direct studio door call (seatChange, brain set, with a brain the engine does not list), not a page action');
+        say(servedRefusalLine({ call: `seatsView through the engine's screens route (no seat control is clicked)`, answer: answerText }));
+        say('NOTE seats-engine-refusal is a direct engine call on the screens route (seatChange, a Brain change that names no brain), not a page action');
         if (seatNames === null) {
           say('READ seats-engine-refusal: FAIL no seat to change: the seat list did not read');
         } else {
           const seat = seatNames[0];
-          const brainName = unlistedBrainName(view);
-          const changeReply = await doorCall('seatChange', brainChangeBody(seat, brainName));
-          const viewAfter = await doorCall('seatsView', '{}');
-          const brainAfter = seatBrainOf(viewAfter.ok, seat);
-          const secrets = [DOOR.key, serve.engineToken];
-          say(engineRefusalReading({ doorReply: changeReply, brainAfter, brainName, secrets }));
+          const brainBefore = seatBrainOf(view, seat);
+          const changeReply = await engineScreensCall('seatChange', blankBrainChange(seat));
+          const viewAfter = await engineScreensCall('seatsView', {});
+          const brainAfter = seatBrainOf(viewAfter.result, seat);
+          const secrets = [serve.engineUrl, serve.engineToken];
+          say(engineRefusalReading({ reply: changeReply, brainBefore, brainAfter, secrets }));
         }
       } else {
       const seatName = answersFor(handoffDir).seatsView.seats[0].name;
