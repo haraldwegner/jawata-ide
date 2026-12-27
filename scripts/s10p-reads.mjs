@@ -291,8 +291,12 @@ export function handoffIdOf(folders) {
 }
 
 /**
- * The answer file of the served studio: ready, with the serve text's engine address and key as url and key, for the given folders.
- * Not ok, with a why that holds no value, when the serve text is not JSON or holds no string engineUrl or engineToken.
+ * The answer file of the served studio: ready, for the given folders, with the origin of the serve text's engine address
+ * (scheme, host and port, no path) as url and its engineToken as key.
+ * The origin is written and not the path, because the extension appends its own paths to url (/screens/events and /screens);
+ * a path kept here would double them, and the engine answers 405 to the doubled address.
+ * Not ok, with a why that holds no value, when the serve text is not JSON, holds no string engineUrl or engineToken,
+ * or its engineUrl is not an address.
  *
  * @param {{ serveText: string, folders: string[] }} input
  * @returns {{ ok: true, text: string } | { ok: false, why: string }}
@@ -307,7 +311,16 @@ export function servedHandoffText({ serveText, folders }) {
   if (parsed === null || typeof parsed !== 'object' || typeof parsed.engineUrl !== 'string' || typeof parsed.engineToken !== 'string') {
     return { ok: false, why: 'engineUrl or engineToken is missing or not a string' };
   }
-  return { ok: true, text: JSON.stringify({ folders, workspace: 'served-engine', url: parsed.engineUrl, key: parsed.engineToken, state: 'ready', message: '' }) };
+  let origin;
+  try {
+    origin = new URL(parsed.engineUrl).origin;
+  } catch {
+    return { ok: false, why: 'engineUrl does not parse as an address'};
+  }
+  if (origin === 'null') {
+    return { ok: false, why: 'engineUrl does not parse as an address'};
+  }
+  return { ok: true, text: JSON.stringify({ folders, workspace: 'served-engine', url: origin, key: parsed.engineToken, state: 'ready', message: '' }) };
 }
 
 /**

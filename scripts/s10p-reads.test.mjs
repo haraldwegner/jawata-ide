@@ -380,6 +380,35 @@ test('C5h f1: servedHandoffText without engineToken is not ok and its why holds 
   assert.equal(r.why.includes('http://127.0.0.1:1111'), false, r.why);
 });
 
+// C5h f1b: the answer's url is the origin of the engine address, so the extension's own paths do not double.
+test('C5h f1b: servedHandoffText of an engineUrl with a path writes only its origin as url', () => {
+  const serveText = JSON.stringify({ engineUrl: 'http://127.0.0.1:4242/screens', engineToken: 'tok-value' });
+  const r = served.servedHandoffText({ serveText, folders: ['/a'] });
+  assert.equal(r.ok, true);
+  assert.equal(JSON.parse(r.text).url, 'http://127.0.0.1:4242');
+});
+
+test('C5h f1b: servedHandoffText of an engineUrl that is already an origin writes the same url', () => {
+  const serveText = JSON.stringify({ engineUrl: 'http://127.0.0.1:4242', engineToken: 'tok-value' });
+  const r = served.servedHandoffText({ serveText, folders: ['/a'] });
+  assert.equal(r.ok, true);
+  assert.equal(JSON.parse(r.text).url, 'http://127.0.0.1:4242');
+});
+
+test('C5h f1b: servedHandoffText of an engineUrl that is not an address is not ok and its why holds neither the text nor the token', () => {
+  const serveText = JSON.stringify({ engineUrl: 'not an address', engineToken: 'tok-value' });
+  const r = served.servedHandoffText({ serveText, folders: ['/a'] });
+  assert.equal(r.ok, false);
+  assert.equal(r.why.includes('not an address'), false, r.why);
+  assert.equal(r.why.includes('tok-value'), false, r.why);
+});
+
+test('C5h f1b: servedHandoffText keeps the engineToken of the serve text as key when the engineUrl has a path', () => {
+  const serveText = JSON.stringify({ engineUrl: 'http://127.0.0.1:4242/screens', engineToken: 'tok-value' });
+  const r = served.servedHandoffText({ serveText, folders: ['/a'] });
+  assert.equal(JSON.parse(r.text).key, 'tok-value');
+});
+
 test('C5h f1: servedStudioSettings gives the command, the three args in order, the handoff folder and the agent env', () => {
   const s = served.servedStudioSettings({ handoffDir: '/h', nodePath: '/usr/bin/node', relayPath: '/r.mjs', servePath: '/s.json', serve: { engineUrl: 'U', engineToken: 'T' } });
   const studio = s.jawataChat.studio;
