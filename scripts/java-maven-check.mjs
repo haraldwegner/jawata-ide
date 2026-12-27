@@ -4,7 +4,7 @@
 //  - READ java-maven-views: the Explorer parts hold the Java Projects view and the Maven view (mavenViewsReading);
 //  - READ java-create-project: the palette command Create Java Project writes pom.xml into a new folder and the project name is shown
 //    (createProjectReading); the folder is answered in the Open pop-up the command opens after its four prompts;
-//  - READ java-welcome-offers: the welcome page text holds both offers (welcomeOffersReading);
+//  - READ java-welcome-offers: the two Explorer views' empty-state texts are on the page, the texts from the manifest (welcomeOffersReading);
 //  - READ java-removed-none: a second start with jawata-java left out of the plugins shows no Maven view, no offer and no palette
 //    command (removedNoneReading).
 // Each point also prints `PICTURE <path>` (a screenshot in SHOTS, kept). A FAIL of java-removed-none prints up to 10 `DIAG removed-parts`
@@ -20,11 +20,12 @@
 //  - the create step: the palette (F1) with the query Create Java Project and Enter; then the four prompts of createProjectCommand.ts
 //    (showInputBox, in this order: group id, artifact id, version, Java version); each prompt box is prefilled, so the driver selects all
 //    (Control+A) and types the answer, then Enter. The answers are in CREATE_ANSWERS.
-//  - the folder of the create command: showOpenDialog (canSelectFolders, openLabel 'Create the project here'), answered in the in-app Open
-//    pop-up: the parent folder is typed in the path field (pickerAnswerPath), Enter, then the accept button is clicked.
+//  - the folder of the create command: showOpenDialog (canSelectFolders), its openLabel read from the built extension file (openLabelOf),
+//    answered in the in-app Open pop-up: the parent folder is typed in the path field (pickerAnswerPath), Enter, then the accept
+//    button of that label is clicked (acceptButtonLabelled).
 //  - the palette list of the removed run: the rows of `.quick-input-list .monaco-list-row`.
-//  - the welcome page: the palette query Welcome opens Theia's welcome page (getting-started-widget.js line 189 gives it that label);
-//    its card of the walkthrough jawataJava.start (titled WALKTHROUGH_TITLE) is clicked, and its steps are read after the click.
+//  - the empty-state offers: the part Java Projects or Maven is clicked when its offer is not on the page yet; the offers are the
+//    manifest's viewsWelcome texts (viewWelcomeOffers), read from plugins/jawata-java/extension/package.json.
 //  - the parts: the view-part headers `.theia-view-container-part-header` (the selector of screens-check.mjs).
 //  - the removed run's plugins: the repository's plugins folder copied to /tmp/28l-java-maven/plugins-without-java with the folder
 //    jawata-java left out (fs.cpSync with a filter), and the app's --plugins= argument pointing at that copy.
@@ -32,9 +33,9 @@ import { spawn } from 'node:child_process';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath } from './java-maven-reads.mjs';
+import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath, viewWelcomeOffers, openLabelOf, acceptButtonLabelled } from './java-maven-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
-import { commentsLaunchArguments, readDialogs, readDialogButtons, dialogAction, pathFieldIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
+import { commentsLaunchArguments, readDialogs, readDialogButtons, dialogAction, pathFieldIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
 import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 
@@ -50,9 +51,9 @@ const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, paletteMs: 15000, pollMs: 500, docMs: 15000, dialogMs: 1500, portFreeMs: 30000, welcomeMs: 15000 };
-// The palette query that opens Theia's welcome page, and the title of the walkthrough card of jawataJava.start on that page (manifest line 34).
-const WELCOME_QUERY = 'Welcome';
-const WALKTHROUGH_TITLE = 'Get started with jawata Java';
+// The built extension (the file the app loads: its openLabel of the create command) and the manifest of jawata-java (its empty-state texts).
+const BUILT_EXTENSION = join(ROOT, 'plugins', 'jawata-java', 'extension', 'dist', 'extension.js');
+const MANIFEST = join(ROOT, 'plugins', 'jawata-java', 'extension', 'package.json');
 const PART_SELECTOR = '.theia-view-container-part-header';
 const LIST_ROW_SELECTOR = '.quick-input-list .monaco-list-row';
 
@@ -95,6 +96,8 @@ const clickBox = (page, box) => page.mouse.click(box.x + box.width / 2, box.y + 
  * is pressed, then the accept button is clicked and the pop-up must close. A step that does not finish throws, naming it.
  */
 async function openFolderInPopUp(page, parent) {
+  const label = openLabelOf(readFileSync(BUILT_EXTENSION, 'utf8'));
+  if (label === null) throw new Error(`no openLabel in the built extension file ${BUILT_EXTENSION}`);
   const waitStep = async (check, step) => {
     const until = Date.now() + WAIT.docMs;
     while (Date.now() < until) {
@@ -126,9 +129,9 @@ async function openFolderInPopUp(page, parent) {
   await sleep(WAIT.dialogMs);
   let accept = null;
   await waitStep(async () => {
-    accept = acceptButtonIn(await readDialogButtons(page));
+    accept = acceptButtonLabelled(await readDialogButtons(page), label);
     return accept !== null;
-  }, 'the accept button of the folder pop-up');
+  }, `the accept button ${label} of the folder pop-up`);
   await page.mouse.click(accept.x, accept.y);
   await waitStep(async () => dialogClosed(await readDialogs(page)), 'the folder pop-up to close');
 }
@@ -153,16 +156,6 @@ async function paletteMatches(page, query) {
   return rows;
 }
 
-/** The palette runs a command: F1, the query typed, Enter. */
-async function runPaletteCommand(page, query) {
-  await page.keyboard.press('F1');
-  await sleep(WAIT.settleMs);
-  await page.keyboard.type(query);
-  await sleep(WAIT.settleMs);
-  await page.keyboard.press('Enter');
-  await sleep(WAIT.startMs);
-}
-
 /** The text of the window's page body, polled every WAIT.pollMs until it holds `text` or WAIT.welcomeMs has passed; returns the last read. */
 async function waitForBody(page, text, timeoutMs) {
   const until = Date.now() + timeoutMs;
@@ -172,20 +165,6 @@ async function waitForBody(page, text, timeoutMs) {
     body = await bodyTextOf(page);
   }
   return body;
-}
-
-/** Clicks the smallest element whose own text is `text` (the walkthrough card's title); false when no element has it. */
-async function clickByOwnText(page, text) {
-  const box = await page.evaluate((wanted) => {
-    const matches = [...document.querySelectorAll('body *')].filter((e) => e.textContent.trim() === wanted);
-    if (matches.length === 0) return null;
-    const smallest = matches[matches.length - 1];
-    const r = smallest.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-  }, text);
-  if (box === null) return false;
-  await page.mouse.click(box.x, box.y);
-  return true;
 }
 
 /** A screenshot of the window named for its point; a failure prints a line outside the READ lines and changes nothing else. */
@@ -295,19 +274,24 @@ async function main() {
     }
     await picture(page, 'create-project');
 
-    // The welcome page: the palette opens Theia's welcome page, which shows the walkthrough card of jawataJava.start; the card is
-    // clicked and its steps are read.
-    await runPaletteCommand(page, WELCOME_QUERY);
-    const cardText = await waitForBody(page, WALKTHROUGH_TITLE, WAIT.welcomeMs);
-    let welcomeText = cardText;
-    if (cardText.includes(WALKTHROUGH_TITLE)) {
-      await clickByOwnText(page, WALKTHROUGH_TITLE);
-      welcomeText = await waitForBody(page, WALKTHROUGH_STEP_TITLES[0], WAIT.welcomeMs);
-    } else {
-      const collapsed = cardText.replace(/\s+/g, ' ').trim().slice(0, 600).replaceAll(': FAIL ', ' FAIL ');
+    // The empty-state offers: each view part whose offer is not on the page yet is clicked (a collapsed part draws no offer); the page
+    // is read again after each click until the offer shows. The offers are the manifest's viewsWelcome texts.
+    const offers = viewWelcomeOffers(JSON.parse(readFileSync(MANIFEST, 'utf8')));
+    let pageText = await bodyTextOf(page);
+    for (const offer of offers) {
+      if (pageText.includes(offer.text)) continue;
+      await page.evaluate((selector, name) => {
+        const part = [...document.querySelectorAll(selector)].find((e) => e.textContent.trim() === name);
+        if (part) part.click();
+      }, PART_SELECTOR, offer.view);
+      pageText = await waitForBody(page, offer.text, WAIT.welcomeMs);
+    }
+    const verdict = welcomeOffersReading({ pageText, offers });
+    say(verdict);
+    if (verdict.includes(': FAIL ')) {
+      const collapsed = pageText.replace(/\s+/g, ' ').trim().slice(0, 600).replaceAll(': FAIL ', ' FAIL ');
       console.log(`DIAG welcome-text: ${collapsed}`);
     }
-    say(welcomeOffersReading({ welcomeText }));
     await picture(page, 'welcome-offers');
     await puppeteerBrowser.disconnect();
 

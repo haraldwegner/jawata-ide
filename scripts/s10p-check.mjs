@@ -2,15 +2,15 @@
 // (s10p-standin.mjs, a wrapper of screens-standin.mjs) and stand-in agents only, in a fresh HOME and profile under /tmp, opens the
 // Screens view and its Seats tab, and prints one line per clause to the readers of s10p-reads.mjs:
 //  - READ seats-engine-list: the seat names the stand-in studio holds are whole words of the Seats tab's text;
-//  - READ seats-refused-reason: one seat change is tried through its own command switch; the stand-in engine refuses it, and the
-//    engine's reason is shown in the Seats tab after the change;
+//  - READ seats-refused-reason: one seat change is tried through the On checkbox of the seat line; the stand-in engine refuses it,
+//    and the page shows `<seat name>: <the engine's reason>` after the change;
 //  - NOT BUILT profiler-hottest: the Screens page has no profiler screen (App.svelte lines 427-486 list the tabs);
 //  - NOT BUILT adapter-second-host: the built app reads no extension-development switch, so the adapter suite cannot run in it.
 // Exits 1 on any FAIL line, 2 when the app could not start, else 0 (a NOT BUILT line is neither).
 // Written and syntax-checked, NOT run: no window, no build. The test manager runs it under the window lock.
 //
-// The one control clicked that changes anything is the seat's command switch (`.seat-command`, SeatsView.svelte lines 420-430); the
-// row is opened by its summary only to read the refusal, and nothing else is clicked besides the Screens view and the Seats tab.
+// The one control clicked that changes anything is the On checkbox of the seat line (SEAT_CHECKBOX_SELECTOR, Seats.tsx lines 198-206);
+// nothing else is clicked besides the Screens view and the Seats tab.
 //
 // GUESSES (inferred, to be confirmed on the first run):
 //  - the way in: the palette query SCREENS_VIEW_QUERY (F1, type, Enter); as a fallback the view's part header SCREENS_VIEW_HEADER is
@@ -19,7 +19,7 @@
 //  - the refusal text: the stand-in engine's answer for seatChange, `the stand-in engine has no answer for seatChange`, which the
 //    studio shows in the row's details (SeatsView.svelte lines 505-506) as String(error); its exact wording reaches the page through
 //    the port's error text, which was not traced; the reading looks for it as a plain substring.
-//  - the row is opened by a click on its summary when the refusal is not in the page text (the details block hides it otherwise).
+//  - the refusal is read from the page text after the checkbox click, polled for WAIT.switchMs (Seats.tsx lines 92-103, 167 draw it).
 //  - the Seats tab text is the Screens frame's document innerText.
 //  - the debug port 9347 and the app launch by the built electron binary, as screens-check.mjs does.
 //  - the stand-in process ends by its pid file (stand-in.pid), only that pid, and only when it answers kill(pid, 0).
@@ -29,7 +29,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
 import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR } from './s10p-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -47,8 +47,6 @@ const STAND_IN = join(ROOT, 'scripts', 's10p-standin.mjs');
 const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000 };
 const TAB_SELECTOR = 'button.tab';
 const SEATS_TAB = 'Seats';
-const SEAT_SWITCH_SELECTOR = '.seat-command';
-const SEAT_ROW_SUMMARY_SELECTOR = 'details.seat-row > summary';
 
 // The two clauses this build cannot measure, with the cause read from the files named in the comments of this driver.
 const PROFILER_CAUSE = 'the Screens page has no profiler screen (packages/studio-screens/src/App.svelte lines 427-486 list the tabs: Dashboard, Memory, Reporting, Seats, Workflow, Comments when enabled, Settings, Help)';
@@ -212,33 +210,39 @@ async function main() {
         // No picture: the readings above stand.
       }
 
-      // (e) one seat change through its own switch; the stand-in engine refuses it, and the refusal is read in the row.
-      // The switch is looked for in a wait: the seat rows are drawn once the seat list has come in, which can be after the tab click.
-      let switchButton = null;
+      // (e) one seat change through the On checkbox of its seat line; the stand-in engine refuses it, and the page draws the refusal
+      // as `<seat name>: <error message>`, which is read after the click. The checkbox is looked for in a wait: the seat lines are
+      // drawn once the seat list has come in, which can be after the tab click.
+      const seatName = answersFor(handoffDir).seatsView.seats[0].name;
+      let checkbox = null;
       const switchUntil = Date.now() + WAIT.switchMs;
-      while (switchButton === null && Date.now() < switchUntil) {
-        switchButton = await frame.$(SEAT_SWITCH_SELECTOR);
-        if (switchButton === null) await sleep(WAIT.pollMs);
+      while (checkbox === null && Date.now() < switchUntil) {
+        checkbox = await frame.$(SEAT_CHECKBOX_SELECTOR);
+        if (checkbox === null) await sleep(WAIT.pollMs);
       }
-      if (switchButton === null) {
-        const row = await frame.$('details.seat-row');
-        const rowHtml = row === null ? null : await row.evaluate((element) => element.outerHTML);
+      if (checkbox === null) {
+        const line = await frame.$('.seat-line');
+        const lineHtml = line === null ? null : await line.evaluate((element) => element.outerHTML);
         const tabNow = await frameText(frame);
-        for (const line of seatSwitchDiag({ rowHtml, tabText: tabNow })) say(line);
-        say(`READ seats-refused-reason: FAIL no seat switch on the Seats tab, it reads ${collapsed(tabNow, 160)}`);
+        for (const diagLine of seatSwitchDiag({ lineHtml, tabText: tabNow })) say(diagLine);
+        say(`READ seats-refused-reason: FAIL no seat checkbox on the Seats tab, it reads ${collapsed(tabNow, 160)}`);
       } else {
-        await switchButton.click();
-        await sleep(WAIT.settleMs);
+        await checkbox.click();
         let after = await frameText(frame);
-        if (!after.includes(REFUSAL_REASON)) {
-          const summary = await frame.$(SEAT_ROW_SUMMARY_SELECTOR);
-          if (summary !== null) {
-            await summary.click();
-            await sleep(WAIT.settleMs);
-          }
+        const refusedUntil = Date.now() + WAIT.switchMs;
+        while (!after.includes(REFUSAL_REASON) && Date.now() < refusedUntil) {
+          await sleep(WAIT.pollMs);
           after = await frameText(frame);
         }
-        say(seatRefusedReading({ tabText: after, reason: REFUSAL_REASON }));
+        say(seatRefusedReading({ tabText: after, reason: REFUSAL_REASON, seatName }));
+        // One picture of the window with the refusal drawn; a failed screenshot changes nothing else.
+        const shotRefusal = join(SHOTS, 's10p-seats-refusal.png');
+        try {
+          await page.screenshot({ path: shotRefusal });
+          say(`PICTURE ${shotRefusal}`);
+        } catch {
+          // No picture: the reading above stands.
+        }
       }
     }
 

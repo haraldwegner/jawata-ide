@@ -12,6 +12,9 @@ import {
   mavenViewsReading,
   createProjectReading,
   welcomeOffersReading,
+  viewWelcomeOffers,
+  openLabelOf,
+  acceptButtonLabelled,
   removedNoneReading,
   launchArgumentsWithPlugins,
   javaProgramPath,
@@ -63,21 +66,85 @@ test('createProjectReading fails and names the project when no view shows it', (
   );
 });
 
-test('welcomeOffersReading is ok when the welcome text holds both offers', () => {
-  const welcomeText = `Get started with jawata Java\n${WALKTHROUGH_STEP_TITLES[0]}\n${WALKTHROUGH_STEP_TITLES[1]}`;
-  assert.equal(welcomeOffersReading({ welcomeText }), 'READ java-welcome-offers: ok');
+const WELCOME_OFFERS = [
+  { view: 'Java Projects', text: 'No project loaded here. Create Java Project' },
+  { view: 'Maven', text: 'No pom.xml open. Create Java Project' },
+];
+
+test('viewWelcomeOffers gives each empty-state text with its view name and no link markup', () => {
+  const manifest = {
+    contributes: {
+      views: { explorer: [{ id: 'a', name: 'Java Projects' }, { id: 'b', name: 'Maven' }] },
+      viewsWelcome: [
+        { view: 'a', contents: 'No project.\n[Create Java Project](command:x.create)' },
+        { view: 'b', contents: 'No pom.xml. [Create Java Project](command:x.create)' },
+      ],
+    },
+  };
+  assert.deepEqual(viewWelcomeOffers(manifest), [
+    { view: 'Java Projects', text: 'No project. Create Java Project' },
+    { view: 'Maven', text: 'No pom.xml. Create Java Project' },
+  ]);
 });
 
-test('welcomeOffersReading fails and names the offer that is missing', () => {
-  const welcomeText = `Get started\n${WALKTHROUGH_STEP_TITLES[0]}`;
-  assert.equal(
-    welcomeOffersReading({ welcomeText }),
-    `READ java-welcome-offers: FAIL the welcome page lacks ${WALKTHROUGH_STEP_TITLES[1]}, it reads ${welcomeText}`,
+test('viewWelcomeOffers of the real manifest has the two views Java Projects and Maven', () => {
+  const manifest = JSON.parse(readFileSync(join(here, '..', 'plugins', 'jawata-java', 'extension', 'package.json'), 'utf8'));
+  assert.deepEqual(viewWelcomeOffers(manifest).map((offer) => offer.view), ['Java Projects', 'Maven']);
+});
+
+test('welcomeOffersReading is ok when the page holds both texts with newlines between their words', () => {
+  const pageText = 'EXPLORER\nNo project loaded\nhere.  Create Java Project\nMAVEN\nNo pom.xml open.\nCreate Java Project';
+  assert.equal(welcomeOffersReading({ pageText, offers: WELCOME_OFFERS }), 'READ java-welcome-offers: ok');
+});
+
+test('welcomeOffersReading fails naming the view whose text is not on the page, with an excerpt of at most 160 characters', () => {
+  const pageText = `No project loaded here. Create Java Project\n${'filler '.repeat(60)}`;
+  const line = welcomeOffersReading({ pageText, offers: WELCOME_OFFERS });
+  assert.ok(line.startsWith('READ java-welcome-offers: FAIL the views lack the empty-state text of Maven'), line);
+  const excerpt = line.slice(line.indexOf('the page reads ') + 'the page reads '.length);
+  assert.ok(excerpt.length <= 160, `the excerpt is ${excerpt.length} characters`);
+});
+
+test('welcomeOffersReading names both views for the page text of the empty window', () => {
+  const offers = [
+    { view: 'Java Projects', text: "No Java project is loaded in this window's jawata workspace yet. Once one is, press Refresh above." },
+    { view: 'Maven', text: 'No pom.xml is open in this window. Create Java Project' },
+  ];
+  const pageText = 'Welcome - demo-maven - jawata-ide EXPLORER OPEN EDITORS DEMO-MAVEN src .gitignore pom.xml JAWATA SPRINT MANAGER';
+  assert.match(
+    welcomeOffersReading({ pageText, offers }),
+    /^READ java-welcome-offers: FAIL the views lack the empty-state text of Java Projects, Maven,/,
   );
 });
 
-test('welcomeOffersReading fails for a text with neither offer', () => {
-  assert.match(welcomeOffersReading({ welcomeText: 'nothing' }), /^READ java-welcome-offers: FAIL the welcome page lacks /);
+test('openLabelOf answers the openLabel of the create command dialog', () => {
+  const source = 'x();vscode.window.showOpenDialog({canSelectFolders:!0,openLabel:"Create the project here"});if(!l)';
+  assert.equal(openLabelOf(source), 'Create the project here');
+});
+
+test('openLabelOf answers null when the text has no openLabel', () => {
+  assert.equal(openLabelOf('x();vscode.window.showOpenDialog({canSelectFolders:!0});'), null);
+});
+
+test('acceptButtonLabelled answers the centre of the button whose text is the label', () => {
+  const buttons = [
+    { text: 'Cancel', x: 0, y: 0, width: 10, height: 10 },
+    { text: 'Create the project here', x: 20, y: 0, width: 100, height: 20 },
+  ];
+  assert.deepEqual(acceptButtonLabelled(buttons, 'Create the project here'), { x: 70, y: 10 });
+  assert.equal(acceptButtonLabelled(buttons, 'Open'), null);
+});
+
+test('openLabelOf of the built extension names the create command dialog label', () => {
+  const built = readFileSync(join(here, '..', 'plugins', 'jawata-java', 'extension', 'dist', 'extension.js'), 'utf8');
+  assert.equal(openLabelOf(built), 'Create the project here');
+});
+
+test('the window driver finds the folder pop-up accept button by the label of the built extension', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  assert.ok(text.includes('openLabelOf'), 'the driver does not name openLabelOf');
+  assert.ok(text.includes('acceptButtonLabelled'), 'the driver does not name acceptButtonLabelled');
+  assert.equal(text.includes('acceptButtonIn'), false, 'the driver still names acceptButtonIn');
 });
 
 test('removedNoneReading is ok when no Maven view, no offer and no palette command is found', () => {
@@ -175,12 +242,13 @@ test('the window driver stops the first app before the second start, and waits f
   assert.ok(text.includes('portFreeMs'), 'the driver does not wait for the port (portFreeMs)');
 });
 
-test('the window driver opens the welcome page with the Welcome query and the walkthrough card, not Get Started', () => {
+test('the window driver reads the empty-state offers of the two views, with the offers from the manifest', () => {
   const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
-  for (const name of ['WELCOME_QUERY', 'WALKTHROUGH_TITLE', 'welcomeMs', 'DIAG welcome-text']) {
+  for (const name of ['viewWelcomeOffers', 'welcomeMs', 'DIAG welcome-text']) {
     assert.ok(text.includes(name), `the driver does not name ${name}`);
   }
-  assert.equal(text.includes("'Get Started'"), false, 'the driver still opens the page with Get Started');
+  assert.equal(text.includes('WELCOME_QUERY'), false, 'the driver still opens the Welcome page');
+  assert.equal(text.includes('WALKTHROUGH_TITLE'), false, 'the driver still clicks the walkthrough card');
 });
 
 test('pickerAnswerPath is the parent folder as typed, with no trailing slash', () => {

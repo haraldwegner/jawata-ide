@@ -1,6 +1,9 @@
 // The pure readers of the C5 window check (s10p): they take the text a window shows and the values of the stand-in studio, and answer the READ lines.
 // No file is read here, no process is started and no page is opened.
 
+/** The checkbox of a seat line's On label in the Seats tab: the control that changes the seat's state. */
+export const SEAT_CHECKBOX_SELECTOR = '.seat-on input[type="checkbox"]';
+
 /** The text cut to 160 characters, for a FAIL line that shows what the window read. */
 function shown(text) {
   return text.slice(0, 160);
@@ -26,20 +29,24 @@ export function seatsListReading({ tabText, seatNames }) {
 }
 
 /**
- * The READ line of the refused seat change: ok when the engine's refusal text is shown in the Seats tab's text after the
- * change was tried; else FAIL naming the reason and the text read. An empty reason is a FAIL.
+ * The READ line of the refused seat change: ok when the collapsed Seats tab text holds `<seatName>: ` and, later in the same
+ * text, the engine's reason (the page draws `<seat name>: <error message>`); else FAIL naming the seat, the reason and the text
+ * read. An empty reason is a FAIL.
  *
- * @param {{ tabText: string, reason: string }} input
+ * @param {{ tabText: string, reason: string, seatName: string }} input
  * @returns {string}
  */
-export function seatRefusedReading({ tabText, reason }) {
+export function seatRefusedReading({ tabText, reason, seatName }) {
   if (reason === '') {
     return `READ seats-refused-reason: FAIL no refusal reason was given, it reads ${shown(tabText)}`;
   }
-  if (tabText.includes(reason)) {
+  const text = collapsed(tabText, tabText.length);
+  const want = collapsed(reason, reason.length);
+  const at = text.indexOf(`${seatName}: `);
+  if (at !== -1 && text.indexOf(want, at + seatName.length + 2) !== -1) {
     return 'READ seats-refused-reason: ok';
   }
-  return `READ seats-refused-reason: FAIL the engine's reason ${reason} is not shown, the tab reads ${collapsed(tabText, 160)}`;
+  return `READ seats-refused-reason: FAIL no refusal of ${seatName} with the reason ${reason} is shown, the tab reads ${collapsed(tabText, 160)}`;
 }
 
 /**
@@ -54,17 +61,17 @@ export function collapsed(text, limit) {
 }
 
 /**
- * The DIAG lines for a seat switch that was not found: the first 600 characters of the seat row's HTML (collapsed), or a line
- * saying no seat row is in the frame, and the Seats tab's text (collapsed and trimmed). No line carries the FAIL marker.
+ * The DIAG lines for a seat checkbox that was not found: the first 600 characters of the seat line's HTML (collapsed), or a line
+ * saying no seat line is in the frame, and the Seats tab's text (collapsed and trimmed). No line carries the FAIL marker.
  *
- * @param {{ rowHtml: string | null, tabText: string }} input
+ * @param {{ lineHtml: string | null, tabText: string }} input
  * @returns {string[]}
  */
-export function seatSwitchDiag({ rowHtml, tabText }) {
-  const rowLine = rowHtml === null
-    ? 'DIAG seat-row: no details.seat-row in the frame'
-    : `DIAG seat-row: ${collapsed(rowHtml, 600)}`;
-  return [rowLine, `DIAG seats-tab-text: ${collapsed(tabText, 600)}`];
+export function seatSwitchDiag({ lineHtml, tabText }) {
+  const lineDiag = lineHtml === null
+    ? 'DIAG seat-line: no .seat-line in the frame'
+    : `DIAG seat-line: ${collapsed(lineHtml, 600)}`;
+  return [lineDiag, `DIAG seats-tab-text: ${collapsed(tabText, 600)}`];
 }
 
 /**

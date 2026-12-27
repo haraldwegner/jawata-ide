@@ -22,9 +22,45 @@ export const WALKTHROUGH_STEP_TITLES = ['Open a Java project folder', 'Create a 
 /** The file the create command writes at the root of the new folder (packages/vscode-java/src/createProject.ts line 53). */
 export const CREATE_PROJECT_FILE = 'pom.xml';
 
-/** The text cut to 160 characters, for a FAIL line that shows what the window read. */
-function shown(text) {
-  return text.slice(0, 160);
+/**
+ * The text of the first openLabel of an extension source: the label the open pop-up's accept button carries, as the create command
+ * sets it (`openLabel:"Create the project here"`, packages/vscode-java/src/createProjectCommand.ts line 53). Null when there is none.
+ *
+ * @param {string} extensionSource the text of the built extension file
+ * @returns {string | null}
+ */
+export function openLabelOf(extensionSource) {
+  const match = /openLabel:\s*["']([^"']*)["']/.exec(extensionSource);
+  return match === null ? null : match[1];
+}
+
+/**
+ * The centre of the first button whose trimmed text is the label; null when no button has it. The buttons are the objects
+ * readDialogButtons of comments-reads.mjs gives: text and the box (x, y, width, height) in page coordinates.
+ *
+ * @param {{ text: string, x: number, y: number, width: number, height: number }[]} buttons
+ * @param {string} label the exact text of the button
+ * @returns {{ x: number, y: number } | null}
+ */
+export function acceptButtonLabelled(buttons, label) {
+  const button = buttons.find((b) => b.text.trim() === label);
+  return button ? { x: button.x + button.width / 2, y: button.y + button.height / 2 } : null;
+}
+
+/**
+ * The empty-state offers of the views: one entry per `contributes.viewsWelcome` item of the manifest, with the name of the explorer
+ * view the item's `view` id names and its `contents` with each markdown link `[label](command:...)` turned into its label, whitespace
+ * runs turned into one space, and trimmed.
+ *
+ * @param {{ contributes: { views: { explorer: { id: string, name: string }[] }, viewsWelcome: { view: string, contents: string }[] } }} manifest
+ * @returns {{ view: string | undefined, text: string }[]}
+ */
+export function viewWelcomeOffers(manifest) {
+  const names = new Map(manifest.contributes.views.explorer.map((view) => [view.id, view.name]));
+  return manifest.contributes.viewsWelcome.map((item) => ({
+    view: names.get(item.view),
+    text: item.contents.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim(),
+  }));
 }
 
 /**
@@ -64,16 +100,17 @@ export function createProjectReading({ folderFiles, tabLabels, parts, projectNam
 }
 
 /**
- * The READ line of the welcome page: ok when its text holds every offer of WALKTHROUGH_STEP_TITLES; else FAIL naming the
- * offers missing and the text cut to 160 characters.
+ * The READ line of the empty-state offers of the views: ok when the page text, with whitespace runs turned into one space, holds the
+ * text of every offer; else FAIL naming the views whose offer is missing and the first 160 characters of the collapsed page text.
  *
- * @param {{ welcomeText: string }} input
+ * @param {{ pageText: string, offers: { view: string | undefined, text: string }[] }} input
  * @returns {string}
  */
-export function welcomeOffersReading({ welcomeText }) {
-  const missing = WALKTHROUGH_STEP_TITLES.filter((title) => !welcomeText.includes(title));
+export function welcomeOffersReading({ pageText, offers }) {
+  const page = pageText.replace(/\s+/g, ' ').trim();
+  const missing = offers.filter((offer) => !page.includes(offer.text));
   if (missing.length > 0) {
-    return `READ java-welcome-offers: FAIL the welcome page lacks ${missing.join(', ')}, it reads ${shown(welcomeText)}`;
+    return `READ java-welcome-offers: FAIL the views lack the empty-state text of ${missing.map((offer) => offer.view).join(', ')}, the page reads ${page.slice(0, 160)}`;
   }
   return 'READ java-welcome-offers: ok';
 }

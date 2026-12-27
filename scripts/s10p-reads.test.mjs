@@ -4,7 +4,11 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR } from './s10p-reads.mjs';
+
+// The text the Screens frame reads with the Seats tab open and no refusal shown (the page text of the failed job).
+const PAGE_TEXT = 'jawata-ide 1 workspace · 1 project Dashboard Memory Reporting Seats Workflow Comments Settings Help Configuration standin-engine-marker Save as… You type these On standin-seat (//standin) stand-in seat Engines · standin-version (1 running)';
+const REASON = 'the stand-in engine has no answer for seatChange';
 
 test('seatsListReading is ok when both seat names are whole words in the Seats text', () => {
   const tabText = 'Seats\nstandin-seat  program: stand-in\nsecond-seat  program: none';
@@ -30,17 +34,25 @@ test('seatsListReading fails for an empty text', () => {
   assert.match(seatsListReading({ tabText: '', seatNames: ['standin-seat'] }), /^READ seats-engine-list: FAIL /);
 });
 
-test('seatRefusedReading is ok when the engine reason is in the Seats text', () => {
-  const reason = 'refused by the stand-in engine: program not installed';
-  const tabText = `Seats\nstandin-seat  ${reason}`;
-  assert.equal(seatRefusedReading({ tabText, reason }), 'READ seats-refused-reason: ok');
+test('seatRefusedReading is ok when the seat name and the reason follow on the page', () => {
+  const tabText = `${PAGE_TEXT} standin-seat: ${REASON}`;
+  assert.equal(
+    seatRefusedReading({ tabText, reason: REASON, seatName: 'standin-seat' }),
+    'READ seats-refused-reason: ok',
+  );
 });
 
-test('seatRefusedReading fails when the engine reason is not in the Seats text', () => {
-  const reason = 'refused by the stand-in engine: program not installed';
+test('seatRefusedReading fails when the page text has no refusal', () => {
   assert.match(
-    seatRefusedReading({ tabText: 'Seats\nstandin-seat  program: stand-in', reason }),
-    /^READ seats-refused-reason: FAIL the engine's reason /,
+    seatRefusedReading({ tabText: PAGE_TEXT, reason: REASON, seatName: 'standin-seat' }),
+    /^READ seats-refused-reason: FAIL /,
+  );
+});
+
+test('seatRefusedReading fails when the reason is shown but not after the seat name', () => {
+  assert.match(
+    seatRefusedReading({ tabText: `${PAGE_TEXT} ${REASON}`, reason: REASON, seatName: 'standin-seat' }),
+    /^READ seats-refused-reason: FAIL /,
   );
 });
 
@@ -76,25 +88,25 @@ test('the window driver names the readers and the app helpers', () => {
   }
 });
 
-test('seatSwitchDiag says the seat row is not in the frame when no row was given', () => {
+test('seatSwitchDiag says the seat line is not in the frame when no line was given', () => {
   assert.equal(
-    seatSwitchDiag({ rowHtml: null, tabText: 'x' })[0],
-    'DIAG seat-row: no details.seat-row in the frame',
+    seatSwitchDiag({ lineHtml: null, tabText: 'x' })[0],
+    'DIAG seat-line: no .seat-line in the frame',
   );
 });
 
-test('seatSwitchDiag cuts the seat row to 600 characters after its prefix', () => {
-  const line = seatSwitchDiag({ rowHtml: 'a'.repeat(900), tabText: 'x' })[0];
-  assert.equal(line, `DIAG seat-row: ${'a'.repeat(600)}`);
+test('seatSwitchDiag cuts the seat line to 600 characters after its prefix', () => {
+  const line = seatSwitchDiag({ lineHtml: 'a'.repeat(900), tabText: 'x' })[0];
+  assert.equal(line, `DIAG seat-line: ${'a'.repeat(600)}`);
 });
 
 test('seatSwitchDiag collapses and trims the tab text on its second line', () => {
-  const lines = seatSwitchDiag({ rowHtml: null, tabText: '\n\n  Configuration \n standin-engine-marker' });
+  const lines = seatSwitchDiag({ lineHtml: null, tabText: '\n\n  Configuration \n standin-engine-marker' });
   assert.equal(lines[1], 'DIAG seats-tab-text: Configuration standin-engine-marker');
 });
 
 test('no seatSwitchDiag line contains the FAIL marker', () => {
-  for (const line of seatSwitchDiag({ rowHtml: '<details class="seat-row"><summary>x</summary></details>', tabText: 'Seats standin-seat' })) {
+  for (const line of seatSwitchDiag({ lineHtml: '<div class="seat-line"><label class="screen-check seat-on">On</label></div>', tabText: 'Seats standin-seat' })) {
     assert.ok(!line.includes(': FAIL '), `a DIAG line holds the FAIL marker: ${line}`);
   }
 });
@@ -114,9 +126,23 @@ test('the window driver reads the seat switch in a wait, prints the diagnosis an
 test('the window driver looks for the seat switch once, inside its wait loop', () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const text = readFileSync(join(here, 's10p-check.mjs'), 'utf8');
-  const look = 'frame.$(SEAT_SWITCH_SELECTOR)';
+  const look = 'frame.$(SEAT_CHECKBOX_SELECTOR)';
   assert.equal(text.split(look).length - 1, 1, 'the single look at the seat switch is not exactly one');
   const wait = text.indexOf('WAIT.switchMs');
   assert.ok(wait !== -1, 'the driver has no WAIT.switchMs limit for its wait loop');
   assert.ok(wait < text.indexOf(look), 'the look is not after the wait limit that bounds its loop');
+});
+
+test('SEAT_CHECKBOX_SELECTOR is the checkbox inside the On label of a seat line', () => {
+  assert.equal(SEAT_CHECKBOX_SELECTOR, '.seat-on input[type="checkbox"]');
+});
+
+test('the window driver clicks the seat checkbox and names no command switch or row summary', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const text = readFileSync(join(here, 's10p-check.mjs'), 'utf8');
+  assert.ok(text.split('SEAT_CHECKBOX_SELECTOR').length - 1 >= 2, 'the driver does not import and use SEAT_CHECKBOX_SELECTOR');
+  for (const gone of ['.seat-command', 'SEAT_SWITCH_SELECTOR', 'SEAT_ROW_SUMMARY_SELECTOR']) {
+    assert.ok(!text.includes(gone), `the driver still names ${gone}`);
+  }
+  assert.ok(text.includes('s10p-seats-refusal.png'), 'the driver takes no picture of the refusal');
 });
