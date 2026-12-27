@@ -49,6 +49,45 @@ export function recordExitCode({ ran, calls, expected }) {
   return calls > 0 ? 0 : 1;
 }
 
+// The calls the replay records that the manager adds on its own; the studio answers do not hold them.
+export const MANAGER_ONLY_CALLS = ['resolutionStatus', 'engineVersions'];
+
+// The parsed JSON object of a text, or null when the text is not a JSON object (an array, a scalar, null or not JSON).
+function parsedObject(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+}
+
+/**
+ * The count of calls the replay records when the studio answers are the expected base: the studio's keys, plus each
+ * MANAGER_ONLY_CALLS name the recorded object holds and the studio object does not. 0 when the studio text is not a JSON
+ * object, whatever the recorded text is; a recorded text that is not a JSON object adds nothing.
+ */
+export function expectedRecordedCalls(studioText, recordedText) {
+  const studio = parsedObject(studioText);
+  if (studio === null) return 0;
+  const recorded = parsedObject(recordedText) ?? {};
+  const studioKeys = Object.keys(studio);
+  const extra = MANAGER_ONLY_CALLS.filter((name) => Object.keys(recorded).includes(name) && !studioKeys.includes(name)).length;
+  return studioKeys.length + extra;
+}
+
+/**
+ * The most calls a replay can record for the studio answers: the studio's keys, plus each MANAGER_ONLY_CALLS name the
+ * studio object lacks. 0 when the studio text is not a JSON object, so the driver's refusal of an empty studio stays.
+ */
+export function maxExpectedCalls(studioText) {
+  const studio = parsedObject(studioText);
+  if (studio === null) return 0;
+  const studioKeys = Object.keys(studio);
+  return studioKeys.length + MANAGER_ONLY_CALLS.filter((name) => !studioKeys.includes(name)).length;
+}
+
 // The count of calls the studio answers hold: the keys of a JSON object, 0 for anything else.
 export function expectedCalls(studioText) {
   let parsed;

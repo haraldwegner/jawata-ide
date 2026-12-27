@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { serveReading, recordedReading, recordLine, recordExitCode, recordSettings, expectedCalls, replayEnvironment, replayLine, REPLAY_COMMAND_QUERY } from './screens-record-reads.mjs';
+import { serveReading, recordedReading, recordLine, recordExitCode, recordSettings, expectedCalls, replayEnvironment, replayLine, REPLAY_COMMAND_QUERY, expectedRecordedCalls, maxExpectedCalls, MANAGER_ONLY_CALLS } from './screens-record-reads.mjs';
 
 const PLUGIN = fileURLToPath(new URL('./replay-plugin/', import.meta.url));
 const ROOT_PACKAGE = fileURLToPath(new URL('../package.json', import.meta.url));
@@ -177,4 +177,62 @@ test('the driver text holds no literal 55 and the reads module holds no literal 
 
 test('the driver handles the replay error file: its text names .error', () => {
   assert.ok(DRIVER().includes('.error'), 'the driver reads the .error file');
+});
+
+// Instruction 1: the manager-only calls count towards the recorded expected count.
+const STUDIO3 = JSON.stringify({ getDashboard: { ok: true }, seatsView: { ok: true }, graphView: { ok: true } });
+const STUDIO_WITH_STATUS = JSON.stringify({ getDashboard: { ok: true }, seatsView: { ok: true }, resolutionStatus: { ok: true } });
+const RECORDED = (...names) => JSON.stringify(Object.fromEntries(names.map((name) => [name, { ok: true }])));
+const CORE3 = ['getDashboard', 'seatsView', 'graphView'];
+
+test('the driver names expectedRecordedCalls and maxExpectedCalls', () => {
+  const text = DRIVER();
+  for (const name of ['expectedRecordedCalls', 'maxExpectedCalls']) assert.ok(text.includes(name), name);
+});
+
+test('MANAGER_ONLY_CALLS names resolutionStatus and engineVersions, in that order', () => {
+  assert.deepEqual(MANAGER_ONLY_CALLS, ['resolutionStatus', 'engineVersions']);
+});
+
+test('expectedRecordedCalls of a 3-call studio and a recording of those 3 plus both manager calls is 5, and the ok line and exit 0 follow', () => {
+  const expected = expectedRecordedCalls(STUDIO3, RECORDED(...CORE3, 'resolutionStatus', 'engineVersions'));
+  assert.equal(expected, 5);
+  assert.equal(replayLine({ calls: 5, okCalls: 5, failedNames: [] }, expected, ''), 'READ screens-record: ok 5 calls recorded (0 failed), 5 expected');
+  assert.equal(recordExitCode({ ran: true, calls: 5, expected: 5 }), 0);
+});
+
+test('expectedRecordedCalls of a 3-call studio and a recording of those 3 plus only engineVersions is 4', () => {
+  assert.equal(expectedRecordedCalls(STUDIO3, RECORDED(...CORE3, 'engineVersions')), 4);
+});
+
+test('expectedRecordedCalls of a 3-call studio and a recording of exactly those 3 is 3, and a recording of 2 of them is still 3 so 2 recorded is the FAIL line', () => {
+  assert.equal(expectedRecordedCalls(STUDIO3, RECORDED(...CORE3)), 3);
+  assert.equal(expectedRecordedCalls(STUDIO3, RECORDED('getDashboard', 'seatsView')), 3);
+  assert.equal(replayLine({ calls: 2, okCalls: 2, failedNames: [] }, 3, ''), 'READ screens-record: FAIL 2 calls recorded, 3 expected');
+});
+
+test('expectedRecordedCalls ignores a recorded call that is neither studio nor manager: 3 studio calls plus somethingElse is 3, and 4 recorded is FAIL with exit 1', () => {
+  const expected = expectedRecordedCalls(STUDIO3, RECORDED(...CORE3, 'somethingElse'));
+  assert.equal(expected, 3);
+  assert.equal(replayLine({ calls: 4, okCalls: 4, failedNames: [] }, expected, ''), 'READ screens-record: FAIL 4 calls recorded, 3 expected');
+  assert.equal(recordExitCode({ ran: true, calls: 4, expected }), 1);
+});
+
+test('expectedRecordedCalls adds only the manager call the studio lacks: a studio holding resolutionStatus plus a recording with engineVersions is 4', () => {
+  assert.equal(expectedRecordedCalls(STUDIO_WITH_STATUS, RECORDED('getDashboard', 'seatsView', 'resolutionStatus', 'engineVersions')), 4);
+});
+
+test('expectedRecordedCalls is 0 for a studio text that is not a JSON object, whatever the recorded text is', () => {
+  for (const studio of ['', '[]', 'not json']) assert.equal(expectedRecordedCalls(studio, RECORDED(...CORE3, 'engineVersions')), 0, studio);
+});
+
+test('expectedRecordedCalls for a valid studio is the studio count when the recorded text is empty or not JSON', () => {
+  assert.equal(expectedRecordedCalls(STUDIO3, ''), 3);
+  assert.equal(expectedRecordedCalls(STUDIO3, 'not json'), 3);
+});
+
+test('maxExpectedCalls of a 3-call studio is 5, of a studio holding resolutionStatus is 4, and of a text that is not a JSON object is 0', () => {
+  assert.equal(maxExpectedCalls(STUDIO3), 5);
+  assert.equal(maxExpectedCalls(STUDIO_WITH_STATUS), 4);
+  for (const studio of ['[]', 'not json', '']) assert.equal(maxExpectedCalls(studio), 0, studio);
 });

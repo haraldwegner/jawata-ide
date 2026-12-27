@@ -12,7 +12,7 @@ import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFi
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
-import { expectedCalls, recordExitCode, recordSettings, recordedReading, replayEnvironment, REPLAY_COMMAND_QUERY, replayLine, serveReading } from './screens-record-reads.mjs';
+import { expectedCalls, expectedRecordedCalls, maxExpectedCalls, recordExitCode, recordSettings, recordedReading, replayEnvironment, REPLAY_COMMAND_QUERY, replayLine, serveReading } from './screens-record-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -223,14 +223,16 @@ async function main() {
     const readAnswers = () => (existsSync(answersPath) ? readFileSync(answersPath, 'utf8') : '');
     const untilReplay = Date.now() + WAIT.replayMs;
     while (Date.now() < untilReplay) {
-      if (existsSync(errorFile) || recordedReading(readAnswers()).calls >= expected) break;
+      if (existsSync(errorFile) || recordedReading(readAnswers()).calls >= maxExpectedCalls(studioText)) break;
       await sleep(WAIT.pollMs);
     }
     const errorText = existsSync(errorFile) ? readFileSync(errorFile, 'utf8') : '';
-    const summary = recordedReading(readAnswers());
-    console.log(replayLine(summary, expected, errorText));
+    const answersText = readAnswers();
+    const summary = recordedReading(answersText);
+    const recordedExpected = expectedRecordedCalls(studioText, answersText);
+    console.log(replayLine(summary, recordedExpected, errorText));
     console.log(`DIAG screens-record: answers file ${answersPath}`);
-    code = recordExitCode({ ran, calls: summary.calls, expected });
+    code = recordExitCode({ ran, calls: summary.calls, expected: recordedExpected });
   } catch (error) {
     console.log(`READ screens-record: FAIL ${error.message}`);
     code = recordExitCode({ ran, calls: 0, expected });
