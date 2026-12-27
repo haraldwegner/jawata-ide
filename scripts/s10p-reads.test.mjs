@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading } from './s10p-reads.mjs';
+import * as served from './s10p-reads.mjs';
 
 // The text the Screens frame reads with the Seats tab open and no refusal shown (the page text of the failed job).
 const PAGE_TEXT = 'jawata-ide 1 workspace · 1 project Dashboard Memory Reporting Seats Workflow Comments Settings Help Configuration standin-engine-marker Save as… You type these On standin-seat (//standin) stand-in seat Engines · standin-version (1 running)';
@@ -201,6 +202,69 @@ test('the window driver checks the stand-in before the Screens view is opened, a
   const ready = text.indexOf('standInReadiness(', start);
   const screens = text.indexOf('SCREENS_VIEW_QUERY', start);
   assert.ok(ready !== -1 && ready < screens, 'the stand-in check does not come before the Screens view is opened');
+});
+
+// C5g f1: the served mode. The door file is the serve file's doorUrl and doorKey; the driver's text names the served mode and prints no value.
+const DRIVER_TEXT = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), 's10p-check.mjs'), 'utf8');
+
+test('C5g f1: doorFileReading of a serve text with doorUrl and doorKey is ok, and its parse holds url and key', () => {
+  const r = served.doorFileReading(JSON.stringify({ doorUrl: 'http://127.0.0.1:2222', doorKey: 'door-key-value' }));
+  assert.equal(r.ok, true);
+  const parsed = JSON.parse(r.text);
+  assert.equal(parsed.url, 'http://127.0.0.1:2222');
+  assert.equal(parsed.key, 'door-key-value');
+});
+
+test('C5g f1: doorFileReading with no doorKey is not ok, names doorKey, and shows no door value', () => {
+  const r = served.doorFileReading(JSON.stringify({ doorUrl: 'http://127.0.0.1:2222' }));
+  assert.equal(r.ok, false);
+  assert.ok(r.why.includes('doorKey'), r.why);
+  assert.equal(r.why.includes('http://127.0.0.1:2222'), false, r.why);
+});
+
+test('C5g f1: doorFileReading of text that is not JSON is not ok', () => {
+  assert.equal(served.doorFileReading('not json').ok, false);
+});
+
+test('C5g f1: doorFileReading with a numeric doorUrl is not ok and names doorUrl', () => {
+  const r = served.doorFileReading(JSON.stringify({ doorUrl: 5, doorKey: 'k' }));
+  assert.equal(r.ok, false);
+  assert.ok(r.why.includes('doorUrl'), r.why);
+});
+
+test('C5g f1: servedRefusalLine gives the exact line for a short call and answer', () => {
+  assert.equal(served.servedRefusalLine({ call: 'seatChange pm', answer: 'Seats pm On' }), 'READ seats-refused-reason: NO REFUSAL POSSIBLE seatChange pm -> Seats pm On');
+});
+
+test('C5g f1: servedRefusalLine collapses newlines and runs of spaces in the call and the answer', () => {
+  assert.equal(served.servedRefusalLine({ call: 'seatChange   pm\nOn', answer: 'a  b\n c' }), 'READ seats-refused-reason: NO REFUSAL POSSIBLE seatChange pm On -> a b c');
+});
+
+test('C5g f1: servedRefusalLine cuts a 300-character answer to 200 characters', () => {
+  const line = served.servedRefusalLine({ call: 'c', answer: 'x'.repeat(300) });
+  assert.ok(line.endsWith(` -> ${'x'.repeat(200)}`), line);
+});
+
+test('C5g f1: SERVED_SEAT_NAMES is pm, developer and tester', () => {
+  assert.deepEqual(served.SERVED_SEAT_NAMES, ['pm', 'developer', 'tester']);
+});
+
+test('C5g f1: the window driver names S10P_SERVED, doorFileReading, serveReading, SERVED_SEAT_NAMES, servedRefusalLine and studio-door.json', () => {
+  const text = DRIVER_TEXT();
+  for (const name of ['S10P_SERVED', 'doorFileReading', 'serveReading', 'SERVED_SEAT_NAMES', 'servedRefusalLine', 'studio-door.json']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test('C5g f1: the window driver prints no serve value: no say or console.log line names engineToken, doorKey or JAWATA_KEY', () => {
+  const printing = DRIVER_TEXT().split('\n').filter((line) => /(say|console\.log)\(/.test(line));
+  for (const line of printing) {
+    assert.equal(/engineToken|doorKey|JAWATA_KEY/.test(line), false, line);
+  }
+});
+
+test('C5g f1: the window driver prints no running engine when the serve file is missing', () => {
+  assert.ok(DRIVER_TEXT().includes('no running engine'), 'the driver does not print no running engine');
 });
 
 test('the window driver prints the tab labels and the stand-in pid when the Seats tab reading fails', () => {

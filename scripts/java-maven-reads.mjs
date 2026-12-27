@@ -209,3 +209,27 @@ export function removedNoneReading({ parts, welcomeText, commandMatches }) {
   }
   return 'READ java-removed-none: ok';
 }
+
+/**
+ * The READ line of the window's loads check: ok when exactly one Java bridge line (first word ends in java, names the jar, holds the whole word
+ * --lsp) is in the process list, the page text holds none of the toast texts, and the app log holds no `Activating plugin 'jawata Java' failed`
+ * line; else FAIL naming the first failing condition, cut to 160 characters for the log line.
+ *
+ * @param {{ processList: string, engineJar: string, pageText: string, appLog: string }} input
+ * @returns {string} the READ line
+ */
+export function mavenLoadsReading({ processList, engineJar, pageText, appLog }) {
+  const verdict = (failure) => (failure === null ? 'READ java-maven-loads: ok' : `READ java-maven-loads: FAIL ${failure}`);
+  const count = processList
+    .split('\n')
+    .filter((line) => !line.includes('ps -eo'))
+    .filter((line) => line.includes(engineJar) && (line.trim().split(/\s+/)[0] ?? '').endsWith('java') && /(^|\s)--lsp(\s|$)/.test(line)).length;
+  if (count !== 1) return verdict(`${count} processes name the engine jar ${engineJar} as the bridge (--lsp)`);
+  const toasts = ['Restarting server failed', "couldn't create connection to server", 'server crashed'];
+  const page = pageText.toLowerCase();
+  const toast = toasts.find((text) => page.includes(text.toLowerCase()));
+  if (toast !== undefined) return verdict(`the page shows "${toast}"`);
+  const failedLine = appLog.split('\n').find((line) => line.includes("Activating plugin 'jawata Java' failed"));
+  if (failedLine !== undefined) return verdict(`the app log has "${failedLine.trim().slice(0, 160)}"`);
+  return verdict(null);
+}

@@ -8,6 +8,10 @@
 //  - NOT BUILT adapter-second-host: the built app reads no extension-development switch, so the adapter suite cannot run in it.
 // Exits 1 on any FAIL line, 2 when the app could not start, else 0 (a NOT BUILT line is neither).
 // Written and syntax-checked, NOT run: no window, no build. The test manager runs it under the window lock.
+// SERVED MODE (S10P_SERVED=1): the check runs against the live engine of /tmp/c4-live/serve.json instead of the stand-in studio. It writes
+// studio-door.json (the door of the serve file) into the handoff folder and the agent environment (JAWATA_URL, JAWATA_KEY) into the settings;
+// it starts no stand-in, reads the Seats tab for SERVED_SEAT_NAMES, and clicks no seat control: the refusal clause prints NO REFUSAL POSSIBLE.
+// Without S10P_SERVED the stand-in path below is unchanged.
 //
 // The one control clicked that changes anything is the On checkbox of the seat line (SEAT_CHECKBOX_SELECTOR, Seats.tsx lines 198-206);
 // nothing else is clicked besides the Screens view and the Seats tab.
@@ -29,7 +33,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
 import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, SERVED_SEAT_NAMES, doorFileReading, servedRefusalLine } from './s10p-reads.mjs';
+import { serveReading } from './java-real-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -45,6 +50,8 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const STAND_IN = join(ROOT, 'scripts', 's10p-standin.mjs');
 const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000, standInMs: 30000, seatsMs: 20000 };
+const SERVE_JSON = '/tmp/c4-live/serve.json';
+const SERVED = process.env.S10P_SERVED === '1';
 const TAB_SELECTOR = 'button.tab';
 const SEATS_TAB = 'Seats';
 
@@ -108,6 +115,27 @@ function stopStandIn(handoffDir) {
 
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
+  // The served mode reads the live engine first: a missing or unreadable serve file stops the check before any app is started.
+  let serve = null;
+  let doorText = null;
+  if (SERVED) {
+    if (!existsSync(SERVE_JSON)) {
+      console.log(`FAIL s10p-check: no running engine: ${SERVE_JSON} is missing`);
+      return 2;
+    }
+    const serveText = readFileSync(SERVE_JSON, 'utf8');
+    serve = serveReading(serveText);
+    if (!serve.ok) {
+      console.log(`FAIL s10p-check: no running engine: ${serve.why}`);
+      return 2;
+    }
+    const door = doorFileReading(serveText);
+    if (!door.ok) {
+      console.log(`FAIL s10p-check: no running engine: ${door.why}`);
+      return 2;
+    }
+    doorText = door.text;
+  }
   let puppeteer;
   try {
     puppeteer = await import('puppeteer-core');
@@ -141,8 +169,13 @@ async function main() {
     mkdirSync(scratch, { recursive: true });
     const configDir = join(folders.home, '.theia');
     mkdirSync(configDir, { recursive: true });
-    const settings = { jawataChat: { studio: { command: process.execPath, args: [STAND_IN, handoffDir, 'none'], handoffDir }, screens: true } };
+    // The stand-in settings start the stand-in studio; the served settings start no studio: the agent carries the engine's address and key,
+    // and the handoff folder holds the door file (the studio's handoffDir, read by the Screens page, screensOwners.ts line 66).
+    const settings = SERVED
+      ? { jawataChat: { studio: { handoffDir }, screens: true, agent: { env: { JAWATA_URL: serve.engineUrl, JAWATA_KEY: serve.engineToken } } } }
+      : { jawataChat: { studio: { command: process.execPath, args: [STAND_IN, handoffDir, 'none'], handoffDir }, screens: true } };
     writeFileSync(join(configDir, 'settings.json'), JSON.stringify(settings));
+    if (SERVED) writeFileSync(join(handoffDir, 'studio-door.json'), doorText, { mode: 0o600 });
     const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
 
     // (b) the app, with the debug port and the run's own profile and scratch folder; its output goes into the log file.
@@ -175,7 +208,8 @@ async function main() {
 
     // The stand-in studio must be up before the Screens view is opened: it writes stand-in.pid into the handoff folder when it is up.
     const readyStart = Date.now();
-    let readiness = { state: 'waiting' };
+    // In the served mode no stand-in is started, so there is no readiness wait: the state is taken as up.
+    let readiness = { state: SERVED ? 'up' : 'waiting' };
     while (readiness.state === 'waiting') {
       readiness = standInReadiness({ entries: readdirSync(handoffDir), waitedMs: Date.now() - readyStart, limitMs: WAIT.standInMs });
       if (readiness.state === 'waiting') await sleep(WAIT.pollMs);
@@ -211,7 +245,7 @@ async function main() {
       const buttons = await frame.$$(TAB_SELECTOR);
       await buttons[seatsIndex].click();
       await sleep(WAIT.settleMs);
-      const seatNames = answersFor(handoffDir).seatsView.seats.map((seat) => seat.name);
+      const seatNames = SERVED ? SERVED_SEAT_NAMES : answersFor(handoffDir).seatsView.seats.map((seat) => seat.name);
       // The seat list may come in after the tab click: the tab text is polled until the seat list reads ok or WAIT.seatsMs has passed.
       const seatsStart = Date.now();
       let verdict = { done: false };
@@ -238,6 +272,11 @@ async function main() {
       // (e) one seat change through the On checkbox of its seat line; the stand-in engine refuses it, and the page draws the refusal
       // as `<seat name>: <error message>`, which is read after the click. The checkbox is looked for in a wait: the seat lines are
       // drawn once the seat list has come in, which can be after the tab click.
+      if (SERVED) {
+        // The served run clicks no seat control: the studio would keep an Enabled change and the engine is not asked (seat_settings.rs lines 687-695).
+        const servedText = await frameText(frame);
+        say(servedRefusalLine({ call: `seatChange { setting: enabled } through the On checkbox of ${SERVED_SEAT_NAMES[0]} (the studio keeps it, the engine is not asked)`, answer: servedText }));
+      } else {
       const seatName = answersFor(handoffDir).seatsView.seats[0].name;
       let checkbox = null;
       const switchUntil = Date.now() + WAIT.switchMs;
@@ -269,6 +308,7 @@ async function main() {
           // No picture: the reading above stands.
         }
       }
+      }
     }
 
     // (f) the two clauses this build cannot measure: each prints its NOT BUILT line with its cause.
@@ -291,7 +331,7 @@ async function main() {
     if (logFd !== null) closeSync(logFd);
     if (browser !== null) await browser.disconnect();
     if (child !== null) await stopApp(child, () => ended !== null);
-    stopStandIn(handoffDir);
+    if (!SERVED) stopStandIn(handoffDir);
     removeRunFolders(folders);
   }
 }

@@ -22,6 +22,8 @@ import {
   emptyFolder,
 } from './java-maven-reads.mjs';
 
+import * as maven from './java-maven-reads.mjs';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const MANIFEST = '/tmp/28l-chat-merge/packages/vscode-java/package.json';
 
@@ -146,6 +148,63 @@ test('the window driver finds the folder pop-up accept button by the label of th
   assert.ok(text.includes('openLabelOf'), 'the driver does not name openLabelOf');
   assert.ok(text.includes('acceptButtonLabelled'), 'the driver does not name acceptButtonLabelled');
   assert.equal(text.includes('acceptButtonIn'), false, 'the driver still names acceptButtonIn');
+});
+
+// C5g f2: the loads reading. One Java bridge line, no toast on the page and no activation failure in the log: ok.
+const JAR = '/tmp/28l-engine/jawata-engine.jar';
+const OK_LOADS = { processList: `java -jar ${JAR} --lsp`, engineJar: JAR, pageText: 'Java Projects Maven', appLog: 'Activating plugin jawata Java done' };
+
+test('C5g f2: mavenLoadsReading of one bridge line, a page with no toast and a log with no activation failure is ok', () => {
+  assert.equal(maven.mavenLoadsReading(OK_LOADS), 'READ java-maven-loads: ok');
+});
+
+test('C5g f2: mavenLoadsReading with no engine line is FAIL and names 0 processes', () => {
+  const line = maven.mavenLoadsReading({ ...OK_LOADS, processList: 'bash -c something' });
+  assert.ok(line.startsWith('READ java-maven-loads: FAIL') && line.includes('0 processes'), line);
+});
+
+test('C5g f2: mavenLoadsReading with two bridge lines is FAIL and names 2 processes', () => {
+  const line = maven.mavenLoadsReading({ ...OK_LOADS, processList: `java -jar ${JAR} --lsp\njava -jar ${JAR} --lsp` });
+  assert.ok(line.startsWith('READ java-maven-loads: FAIL') && line.includes('2 processes'), line);
+});
+
+test('C5g f2: mavenLoadsReading with the crashed toast on the page is FAIL and names it', () => {
+  const line = maven.mavenLoadsReading({ ...OK_LOADS, pageText: 'The jawata Java server crashed 5 times in the last 3 minutes' });
+  assert.ok(line.startsWith('READ java-maven-loads: FAIL') && line.includes('server crashed'), line);
+});
+
+test('C5g f2: mavenLoadsReading with Restarting server failed on the page is FAIL', () => {
+  const line = maven.mavenLoadsReading({ ...OK_LOADS, pageText: 'Restarting server failed' });
+  assert.ok(line.startsWith('READ java-maven-loads: FAIL') && line.includes('Restarting server failed'), line);
+});
+
+test('C5g f2: mavenLoadsReading with the activation failure in the app log is FAIL and names the log line', () => {
+  const log = "Activating plugin 'jawata Java' failed: Error: Pending response rejected since connection got disposed";
+  const line = maven.mavenLoadsReading({ ...OK_LOADS, appLog: log });
+  assert.ok(line.startsWith('READ java-maven-loads: FAIL') && line.includes("Activating plugin 'jawata Java' failed"), line);
+});
+
+test('C5g f2: mavenLoadsReading of a non-Java line that only mentions the jar is not a bridge: FAIL with 0 processes', () => {
+  const line = maven.mavenLoadsReading({ ...OK_LOADS, processList: `vim ${JAR} --lsp` });
+  assert.ok(line.startsWith('READ java-maven-loads: FAIL') && line.includes('0 processes'), line);
+});
+
+test('C5g f2: the driver names serveReading, realServerSettings and mavenLoadsReading', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  for (const name of ['serveReading', 'realServerSettings', 'mavenLoadsReading']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test("C5g f2: the driver no longer writes the literal bridge args at the setting", () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  assert.equal(text.includes("args: ['-jar', engineJar, '--lsp'] }"), false, 'the literal setting is still in the driver');
+});
+
+test('C5g f2: the driver prints no running engine and never prints the serve token', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  assert.ok(text.includes('no running engine'), 'the driver does not print no running engine');
+  assert.equal(/(console\.log|say)\([^)]*engineToken/.test(text), false, 'a print names engineToken');
 });
 
 test('removedNoneReading is ok when no Maven view, no offer and no palette command is found', () => {

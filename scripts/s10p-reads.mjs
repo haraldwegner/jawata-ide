@@ -134,3 +134,46 @@ export function adapterReading({ suiteOutput }) {
   }
   return 'READ adapter-second-host: ok';
 }
+
+/**
+ * The studio-door.json text of a served run, from the serve file's text: `{"url": doorUrl, "key": doorKey}`, the file the extension reads the
+ * door from (screensManagerClient.ts doorFromFile). `why` names the missing or non-string field and never holds a value.
+ *
+ * @param {string} serveText the text of /tmp/c4-live/serve.json
+ * @returns {{ ok: true, text: string } | { ok: false, why: string }}
+ */
+export function doorFileReading(serveText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(serveText);
+  } catch {
+    return { ok: false, why: 'the serve text is not JSON' };
+  }
+  if (parsed === null || typeof parsed !== 'object') {
+    return { ok: false, why: 'the serve text is not a JSON object' };
+  }
+  if (typeof parsed.doorUrl !== 'string') {
+    return { ok: false, why: 'doorUrl is missing or not a string' };
+  }
+  if (typeof parsed.doorKey !== 'string') {
+    return { ok: false, why: 'doorKey is missing or not a string' };
+  }
+  return { ok: true, text: JSON.stringify({ url: parsed.doorUrl, key: parsed.doorKey }) };
+}
+
+/**
+ * The READ line of a served run's refusal clause: the engine is not asked in a served run, so no refusal is made; the line gives the call
+ * and the Seats tab text as read, both collapsed on whitespace, the answer cut to 200 characters.
+ *
+ * @param {{ call: string, answer: string }} input
+ * @returns {string}
+ */
+export function servedRefusalLine({ call, answer }) {
+  const flat = (text) => text.replace(/\s+/g, ' ').trim();
+  return `READ seats-refused-reason: NO REFUSAL POSSIBLE ${flat(call)} -> ${flat(answer).slice(0, 200)}`;
+}
+
+/**
+ * The seat names of the served run: the seats the real engine is expected to hold, read from the Seats tab in the served mode.
+ */
+export const SERVED_SEAT_NAMES = ['pm', 'developer', 'tester'];

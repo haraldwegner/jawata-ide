@@ -5,6 +5,9 @@
 //  - READ java-create-project: the palette command Create Java Project writes pom.xml into a new folder and the project name is shown
 //    (createProjectReading); the folder is answered in the Open pop-up the command opens after its four prompts;
 //  - READ java-welcome-offers: the two Explorer views' empty-state texts are on the page, the texts from the manifest (welcomeOffersReading);
+//  - READ java-maven-loads: the served run after the create step: exactly one bridge line of the resident engine in the process list, no
+//    toast on the page, no activation failure in the app log of this run (mavenLoadsReading); the engine is the one in /tmp/c4-live/serve.json,
+//    whose address and key go into the setting's env (realServerSettings), never printed;
 //  - READ java-removed-none: a second start with jawata-java left out of the plugins shows no Maven view, no offer and no palette
 //    command (removedNoneReading).
 // Each point also prints `PICTURE <path>` (a screenshot in SHOTS, kept). A FAIL of java-removed-none prints up to 10 `DIAG removed-parts`
@@ -29,11 +32,12 @@
 //  - the parts: the view-part headers `.theia-view-container-part-header` (the selector of screens-check.mjs).
 //  - the removed run's plugins: the repository's plugins folder copied to /tmp/28l-java-maven/plugins-without-java with the folder
 //    jawata-java left out (fs.cpSync with a filter), and the app's --plugins= argument pointing at that copy.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath, viewWelcomeOffers, openLabelOf, acceptButtonLabelled, emptyFolder } from './java-maven-reads.mjs';
+import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath, viewWelcomeOffers, openLabelOf, acceptButtonLabelled, emptyFolder, mavenLoadsReading } from './java-maven-reads.mjs';
+import { serveReading, realServerSettings } from './java-real-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogButtons, dialogAction, pathFieldIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -46,11 +50,13 @@ const PROJECT_NAME = 'demo-maven';
 // The fixed answers to the four prompts of the create command, in the order the prompts come (createProjectCommand.ts lines 33-39):
 // group id, artifact id, version, Java version. The artifact id is the project's name; the new folder is <parent>/<artifact id>.
 const CREATE_ANSWERS = ['org.example', PROJECT_NAME, '1.0.0', '21'];
+// The serve file of the studio's live-serve job: the resident engine's address and key (the bridge's JAWATA_URL and JAWATA_KEY).
+const SERVE_JSON = '/tmp/c4-live/serve.json';
 const DEBUG_PORT = 9349;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, paletteMs: 15000, pollMs: 500, docMs: 15000, dialogMs: 1500, portFreeMs: 30000, welcomeMs: 15000 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, paletteMs: 15000, pollMs: 500, docMs: 15000, dialogMs: 1500, portFreeMs: 30000, welcomeMs: 15000, loadsMs: 8000 };
 // The built extension (the file the app loads: its openLabel of the create command) and the manifest of jawata-java (its empty-state texts).
 const BUILT_EXTENSION = join(ROOT, 'plugins', 'jawata-java', 'extension', 'dist', 'extension.js');
 const MANIFEST = join(ROOT, 'plugins', 'jawata-java', 'extension', 'package.json');
@@ -179,10 +185,10 @@ async function picture(page, point) {
 }
 
 /** One start of the app; the plugins folder of the run is set by its --plugins= argument (null keeps the repository's plugins). */
-async function startApp({ folders, standIn, workspace, pluginsDir, engineJar, javaCommand }) {
+async function startApp({ folders, standIn, workspace, pluginsDir, engineJar, javaCommand, serve }) {
   const configDir = join(folders.home, '.theia');
   mkdirSync(configDir, { recursive: true });
-  const settings = { 'jawataJava.server': { command: javaCommand, args: ['-jar', engineJar, '--lsp'] } };
+  const settings = realServerSettings(engineJar, javaCommand, serve);
   writeFileSync(join(configDir, 'settings.json'), JSON.stringify(settings));
   const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
   const args = launchArgumentsWithPlugins(commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, workspace), pluginsDir);
@@ -224,6 +230,16 @@ async function main() {
     console.log('READ java-maven-views: FAIL no java program found by JAVA_HOME or PATH');
     return 1;
   }
+  // The resident engine comes first: a serve file that is missing or unreadable stops the check before any folder or app is made.
+  if (!existsSync(SERVE_JSON)) {
+    console.log(`FAIL java-maven-check: no running engine: ${SERVE_JSON} is missing`);
+    return 2;
+  }
+  const serve = serveReading(readFileSync(SERVE_JSON, 'utf8'));
+  if (!serve.ok) {
+    console.log(`FAIL java-maven-check: no running engine: ${serve.why}`);
+    return 2;
+  }
 
   const lines = [];
   const say = (line) => {
@@ -240,7 +256,7 @@ async function main() {
     const workspace = mavenFolder();
 
     // (1) the first start: the Maven folder; the two views, the create command, the welcome page.
-    const first = await startApp({ folders, standIn, workspace, pluginsDir: null, engineJar, javaCommand });
+    const first = await startApp({ folders, standIn, workspace, pluginsDir: null, engineJar, javaCommand, serve });
     runs.push(first);
     const puppeteerBrowser = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
     const pages = await puppeteerBrowser.pages();
@@ -275,6 +291,14 @@ async function main() {
     }
     await picture(page, 'create-project');
 
+    // The loads point: the bridge line of the resident engine, no toast on the page, no activation failure in this run's app log.
+    await sleep(WAIT.loadsMs);
+    const loadsList = execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' });
+    const loadsPage = await bodyTextOf(page);
+    const appLog = readFileSync(join(SHOTS, `app-${basename(folders.home)}.log`), 'utf8');
+    say(mavenLoadsReading({ processList: loadsList, engineJar, pageText: loadsPage, appLog }));
+    await picture(page, 'loads');
+
     // The empty-state offers: each view part whose offer is not on the page yet is clicked (a collapsed part draws no offer); the page
     // is read again after each click until the offer shows. The offers are the manifest's viewsWelcome texts.
     const offers = viewWelcomeOffers(JSON.parse(readFileSync(MANIFEST, 'utf8')));
@@ -307,7 +331,7 @@ async function main() {
 
     // (2) the removed run: the second start with jawata-java left out of the plugins; no Maven view, no offer, no command.
     const pluginsDir = pluginsWithoutJava();
-    const second = await startApp({ folders: removedFolders, standIn, workspace, pluginsDir, engineJar, javaCommand });
+    const second = await startApp({ folders: removedFolders, standIn, workspace, pluginsDir, engineJar, javaCommand, serve });
     runs.push(second);
     const browser2 = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
     const page2 = (await browser2.pages())[0];
