@@ -168,9 +168,10 @@ function stopStandIn(handoffDir) {
 }
 
 /**
- * The Workflow tab's own refusal reading: the tab is opened, its Locked button is pressed until it reads Unlocked, the pm box is dragged
- * onto the developer box inside the Screens frame (the page's own dragstart, dragover and drop run), and the texts of the `.project-error`
- * elements the page draws are read. Every miss is a FAIL line naming what was not found. Nothing is posted and no engine call is made here.
+ * The Workflow tab's own refusal reading: the tab is opened, its Locked button is pressed until it reads Unlocked, the role button of the
+ * developer box (`.wf-role`, inside the Screens frame) is clicked (the page's own control: developer changes from worker to reviewer, and
+ * the engine refuses it), and the texts of the `.screen-error` elements the page draws are read. Every miss is a FAIL line naming what was
+ * not found. Nothing is posted and no engine call is made here.
  */
 async function workflowRefusal({ frame, page, labels, say }) {
   // Every failure exit: one picture first, then the boxes the page draws and the error texts it draws, in the FAIL line.
@@ -182,9 +183,8 @@ async function workflowRefusal({ frame, page, labels, say }) {
     } catch {
       // No picture: the reading below stands.
     }
-    const boxNames = await frame.$$eval('.box', (boxes) => boxes.map((box) => box.querySelector('.n')?.textContent.trim() ?? ''));
-    const errors = await frame.$$eval('.project-error', (elements) => elements.map((element) => element.textContent));
-    say(workflowFailLine({ what, boxNames, errors }));
+    const frameText = await frame.evaluate(() => document.querySelector('.wf-frame')?.innerText ?? '');
+    say(workflowFailLine({ what, frameText }));
   };
   const workflowIndex = labels.indexOf(WORKFLOW_TAB);
   if (workflowIndex === -1) return failWith(`no tab named ${WORKFLOW_TAB}`);
@@ -204,33 +204,25 @@ async function workflowRefusal({ frame, page, labels, say }) {
     unlocked = await frame.evaluate(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Unlocked'));
     if (!unlocked) await sleep(WAIT.pollMs);
   }
-  // The seat boxes are drawn once the Workflow tab has answered: they are waited for, up to WAIT.switchMs, before the drag.
+  // The developer box is waited for, up to WAIT.switchMs, in the Screens frame; its role button is the page's own control.
   const boxesUntil = Date.now() + WAIT.switchMs;
-  const readBoxNames = () => frame.$$eval('.box', (boxes) => boxes.map((box) => box.querySelector('.n')?.textContent.trim() ?? ''));
-  let boxes = workflowBoxesReading({ boxNames: await readBoxNames(), want: ['pm', 'developer'] });
+  const readBoxNames = () => frame.$$eval('.wf-box', (boxes) => boxes.map((box) => box.querySelector('.wf-name')?.textContent.trim() ?? ''));
+  let boxes = workflowBoxesReading({ boxNames: await readBoxNames(), want: ['developer'] });
   while (!boxes.ready && Date.now() < boxesUntil) {
     await sleep(WAIT.pollMs);
-    boxes = workflowBoxesReading({ boxNames: await readBoxNames(), want: ['pm', 'developer'] });
+    boxes = workflowBoxesReading({ boxNames: await readBoxNames(), want: ['developer'] });
   }
-  if (!boxes.ready) return failWith(`the ${boxes.missing[0]} box was not found`);
-  const dragged = await frame.evaluate((names) => {
-    const boxOf = (name) => [...document.querySelectorAll('.box')].find((box) => box.querySelector('.n')?.textContent.trim() === name);
-    const from = boxOf(names.from);
-    const to = boxOf(names.to);
-    if (!from) return { missing: names.from };
-    if (!to) return { missing: names.to };
-    if (from.getAttribute('draggable') !== 'true') return { notDraggable: true };
-    const data = new DataTransfer();
-    from.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: data }));
-    to.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
-    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
-    return { dropped: true };
-  }, { from: 'pm', to: 'developer' });
-  if (dragged.missing !== undefined) return failWith(`the ${dragged.missing} box was not found`);
-  if (dragged.notDraggable) {
-    return failWith('the pm box is not draggable (the seat has no seat file)');
+  if (!boxes.ready) return failWith('the developer box was not found');
+  const roleButton = (await frame.evaluateHandle(() => {
+    const box = [...document.querySelectorAll('.wf-box')].find((b) => b.querySelector('.wf-name')?.textContent.trim() === 'developer');
+    return box ? box.querySelector('.wf-role') : null;
+  })).asElement();
+  if (roleButton === null) return failWith('the developer role button was not found');
+  if (await roleButton.evaluate((button) => button.disabled)) {
+    return failWith('the developer role button is disabled (the seat has no seat file, or the page is locked)');
   }
-  const readDrawn = () => frame.$$eval('.project-error', (elements) => elements.map((element) => element.textContent));
+  await roleButton.click();
+  const readDrawn = () => frame.$$eval('.screen-error', (elements) => elements.map((element) => element.textContent));
   const drawnUntil = Date.now() + WAIT.switchMs;
   let drawn = await readDrawn();
   while (!drawn.join(' ').includes(WORKFLOW_REFUSAL_REASONS[0]) && Date.now() < drawnUntil) {

@@ -372,12 +372,17 @@ export function engineRefusalReading({ reply, brainBefore, brainAfter, secrets =
 export const BRAIN_REFUSAL_REASON = 'A brain change names no brain.';
 
 /**
- * The two texts of the engine's refusal of a drop that makes a cycle, as the Workflow tab draws them (the page draws the engine's error message):
- * `the engine would refuse this tree` is the start of SeatSettingsService#check's text
- * (/tmp/28i-s3-model/org.jawata.mcp/src/org/jawata/mcp/execution/SeatSettingsService.java, member lines 487-505);
- * the cycle text is SeatTree#checkTree's (SeatTree.java in the same folder, member lines 229-246).
+ * The three texts of the engine's refusal of a Workflow tab role change that the tree does not allow (developer changed from worker to
+ * reviewer while its seat file lists a tool that changes code), as the Workflow tab draws them in `.screen-error` (the page draws the
+ * engine's error message). The texts come from SeatSettingsService.java line 505 (`the engine would refuse this tree`, then
+ * `developer: it is a reviewer and its file lists '<tool>'`) and SeatTree.java line 289 (`a tool that changes code, but only a worker may
+ * hold one`), both in /tmp/28i-s3-model/org.jawata.mcp/src/org/jawata/mcp/execution/.
  */
-export const WORKFLOW_REFUSAL_REASONS = ['the engine would refuse this tree', 'pm: its chain of parent never reaches main (a cycle)'];
+export const WORKFLOW_REFUSAL_REASONS = [
+  'the engine would refuse this tree',
+  "developer: it is a reviewer and its file lists '",
+  'a tool that changes code, but only a worker may hold one',
+];
 
 /**
  * The readiness of the Workflow tab's seat boxes: ready when every name of `want` is one of the drawn box names; `missing` lists the
@@ -392,28 +397,27 @@ export function workflowBoxesReading({ boxNames, want }) {
 }
 
 /**
- * The FAIL line of a failed Workflow tab step: the reason, the seat box names drawn (cut to 300 characters, or `none`), and the
- * error texts drawn (cut to 160 characters, or `none`).
+ * The FAIL line of a failed Workflow tab step: the reason, then the Workflow tab's frame text collapsed on whitespace and cut to
+ * 300 characters (or `none` when it is empty). No other key is printed.
  *
- * @param {{ what: string, boxNames: string[], errors: string[] }} input
+ * @param {{ what: string, frameText: string }} input
  * @returns {string}
  */
-export function workflowFailLine({ what, boxNames, errors }) {
-  const boxes = boxNames.length === 0 ? 'none' : collapsed(boxNames.join(' '), 300);
-  const texts = errors.length === 0 ? 'none' : collapsed(errors.join(' '), 160);
-  return `READ seats-refused-reason: FAIL ${what}; the Workflow tab draws these seat boxes: ${boxes}; its error texts: ${texts}`;
+export function workflowFailLine({ what, frameText }) {
+  const shownFrame = frameText === '' ? 'none' : collapsed(frameText, 300);
+  return `READ seats-refused-reason: FAIL ${what}; the Workflow tab's frame text: ${shownFrame}`;
 }
 
 /**
  * The READ line of the refusal the Workflow tab draws: ok with the drawn text (collapsed, cut to 300 characters) when the joined drawn
  * text holds every WORKFLOW_REFUSAL_REASONS text; else FAIL with its first 160 characters; FAIL naming that nothing was drawn when it is empty.
  *
- * @param {{ drawn: string[] }} input the texts of the `.project-error` elements of the Screens frame
+ * @param {{ drawn: string[] }} input the texts of the `.screen-error` elements of the Screens frame
  * @returns {string}
  */
 export function workflowRefusalReading({ drawn }) {
   const text = collapsed(drawn.join(' '), drawn.join(' ').length);
-  if (text === '') return 'READ seats-refused-reason: FAIL nothing was drawn in a project-error element';
+  if (text === '') return 'READ seats-refused-reason: FAIL nothing was drawn in a screen-error element';
   if (WORKFLOW_REFUSAL_REASONS.every((reason) => text.includes(reason))) {
     return `READ seats-refused-reason: ok ${text.slice(0, 300)}`;
   }

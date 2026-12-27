@@ -464,13 +464,11 @@ test('C5h f1: no printing line of the driver names the engine token or the engin
 });
 
 // C5n dev 3: the Workflow tab's own refusal reading (the page draws the engine's refusal of a drop the page made).
-const CYCLE_TEXT = 'pm: its chain of parent never reaches main (a cycle)';
+const REVIEWER_TEXT = "the engine would refuse this tree: developer: it is a reviewer and its file lists 'rename_symbol', a tool that changes code, but only a worker may hold one";
 
-test('C5n dev 3: a drawn refusal holding both reasons reads ok with the drawn text, the cycle text in it', () => {
-  const drawn = ['Error: the engine would refuse this tree: pm: its chain of parent never reaches main (a cycle); chief-engineer: its chain of parent never reaches main (a cycle)'];
-  const line = workflowRefusalReading({ drawn });
-  assert.ok(line.startsWith('READ seats-refused-reason: ok '), line);
-  assert.ok(line.includes(CYCLE_TEXT), line);
+test('C5n dev 5: a drawn reviewer refusal holding all three reasons reads ok with the drawn text', () => {
+  const line = workflowRefusalReading({ drawn: [REVIEWER_TEXT] });
+  assert.equal(line, `READ seats-refused-reason: ok ${REVIEWER_TEXT.slice(0, 300)}`);
 });
 
 test('C5n dev 3: a drawn text with only the tree refusal and no cycle reads FAIL with its first 160 characters', () => {
@@ -486,28 +484,31 @@ test('C5n dev 3: a drawn text of 400 characters gives a FAIL line whose drawn pa
   assert.equal(line, `READ seats-refused-reason: FAIL ${'x'.repeat(160)}`);
 });
 
-test('C5n dev 3: an empty drawn array reads FAIL nothing was drawn in a project-error element', () => {
+test('C5n dev 5: an empty drawn array reads FAIL nothing was drawn in a screen-error element', () => {
   assert.equal(
     workflowRefusalReading({ drawn: [] }),
-    'READ seats-refused-reason: FAIL nothing was drawn in a project-error element',
+    'READ seats-refused-reason: FAIL nothing was drawn in a screen-error element',
   );
 });
 
 test('C5n dev 3: a drawn text with newlines and double spaces is matched after folding the whitespace', () => {
-  const drawn = ['Error: the engine would refuse this tree:\n  pm: its chain of parent  never reaches main (a cycle);\n chief-engineer: its chain of parent never reaches main (a cycle)'];
+  const drawn = ["the engine would refuse this tree:\n  developer: it is a reviewer and its file lists 'rename_symbol',\n a tool that changes code, but only a worker may hold one"];
   const line = workflowRefusalReading({ drawn });
-  assert.ok(line.startsWith('READ seats-refused-reason: ok '), line);
-  assert.ok(line.includes(CYCLE_TEXT), line);
+  assert.equal(line, `READ seats-refused-reason: ok ${REVIEWER_TEXT.slice(0, 300)}`);
 });
 
-test('C5n dev 3: WORKFLOW_REFUSAL_REASONS holds the tree refusal and the pm cycle text', () => {
-  assert.deepEqual(WORKFLOW_REFUSAL_REASONS, ['the engine would refuse this tree', CYCLE_TEXT]);
+test('C5n dev 5: WORKFLOW_REFUSAL_REASONS holds the three texts of the developer reviewer refusal', () => {
+  assert.deepEqual(WORKFLOW_REFUSAL_REASONS, [
+    'the engine would refuse this tree',
+    "developer: it is a reviewer and its file lists '",
+    'a tool that changes code, but only a worker may hold one',
+  ]);
 });
 
-// C5n dev 3: the served branch reads the Workflow tab's own refusal through the page's drag and drop, and keeps the direct engine line.
-test('C5n dev 3: the driver names workflowRefusalReading, dragstart and drop, and the direct READ seats-engine-refusal line', () => {
+// C5n dev 3: the served branch reads the Workflow tab's own refusal, and keeps the direct engine line.
+test('C5n dev 5: the driver names workflowRefusalReading and the direct READ seats-engine-refusal line', () => {
   const text = DRIVER_TEXT();
-  for (const name of ['workflowRefusalReading', 'dragstart', 'drop', 'READ seats-engine-refusal']) {
+  for (const name of ['workflowRefusalReading', 'READ seats-engine-refusal']) {
     assert.ok(text.includes(name), `the driver does not name ${name}`);
   }
 });
@@ -566,29 +567,27 @@ test('C5n dev 4: boxes with pm but no developer are not ready, and developer is 
   );
 });
 
-test('C5n dev 4: workflowFailLine with no error texts says the boxes drawn and none for the error texts', () => {
+test('C5n dev 5: workflowFailLine puts the frame text in the line, and says none for an empty frame text', () => {
   assert.equal(
-    workflowFailLine({ what: 'the pm box was not found', boxNames: ['main', 'architect'], errors: [] }),
-    'READ seats-refused-reason: FAIL the pm box was not found; the Workflow tab draws these seat boxes: main architect; its error texts: none',
+    workflowFailLine({ what: 'the developer box was not found', frameText: 'Workflow main architect' }),
+    "READ seats-refused-reason: FAIL the developer box was not found; the Workflow tab's frame text: Workflow main architect",
+  );
+  assert.equal(
+    workflowFailLine({ what: 'w', frameText: '' }),
+    "READ seats-refused-reason: FAIL w; the Workflow tab's frame text: none",
   );
 });
 
-test('C5n dev 4: workflowFailLine with no boxes says none for the boxes and gives the error text', () => {
-  assert.equal(
-    workflowFailLine({ what: 'the pm box was not found', boxNames: [], errors: ['Error: the studio door was not found'] }),
-    'READ seats-refused-reason: FAIL the pm box was not found; the Workflow tab draws these seat boxes: none; its error texts: Error: the studio door was not found',
-  );
+test('C5n dev 5: workflowFailLine cuts the frame text to exactly 300 characters', () => {
+  const line = workflowFailLine({ what: 'w', frameText: 'x'.repeat(400) });
+  assert.equal(line, `READ seats-refused-reason: FAIL w; the Workflow tab's frame text: ${'x'.repeat(300)}`);
 });
 
-test('C5n dev 4: workflowFailLine cuts the seat boxes part to exactly 300 characters', () => {
-  const joined = ['a'.repeat(250), 'b'.repeat(250)].join(' ');
-  const line = workflowFailLine({ what: 'w', boxNames: ['a'.repeat(250), 'b'.repeat(250)], errors: [] });
-  assert.equal(line, `READ seats-refused-reason: FAIL w; the Workflow tab draws these seat boxes: ${joined.slice(0, 300)}; its error texts: none`);
-});
-
-test('C5n dev 4: workflowFailLine cuts the error texts part to exactly 160 characters', () => {
-  const line = workflowFailLine({ what: 'w', boxNames: [], errors: ['x'.repeat(400)] });
-  assert.equal(line, `READ seats-refused-reason: FAIL w; the Workflow tab draws these seat boxes: none; its error texts: ${'x'.repeat(160)}`);
+test('C5n dev 5: workflowFailLine folds the whitespace of the frame text and names no seat boxes or error texts', () => {
+  const line = workflowFailLine({ what: 'w', frameText: 'Error:\n  the  door\n\tlost' });
+  assert.equal(line, "READ seats-refused-reason: FAIL w; the Workflow tab's frame text: Error: the door lost");
+  assert.equal(line.includes('seat boxes'), false, line);
+  assert.equal(line.includes('error texts'), false, line);
 });
 
 test('C5n dev 4: the driver names workflowBoxesReading, workflowFailLine and the fail picture s10p-workflow-fail.png', () => {
@@ -602,16 +601,47 @@ test('C5n dev 4: the driver holds no old failWith wording, the Workflow tab read
   assert.equal(DRIVER_TEXT().includes(', the Workflow tab reads '), false);
 });
 
-test('C5n dev 4: the driver waits for the seat boxes before the drag, the call before the dragstart dispatch', () => {
+// C5n dev 5 (instruction 2): the Workflow tab's refusal is read through the React page's own role button, not a drag.
+test('C5n dev 5: the driver names the React page selectors .wf-box, .wf-name, .wf-role, .screen-error and .wf-frame', () => {
   const text = DRIVER_TEXT();
-  const wait = text.indexOf('workflowBoxesReading(');
-  const drag = text.indexOf("dispatchEvent(new DragEvent('dragstart'");
-  assert.ok(wait !== -1, 'the driver has no workflowBoxesReading call');
-  assert.ok(drag !== -1, 'the driver has no dragstart dispatch');
-  assert.ok(wait < drag, 'the boxes are not waited for before the drag');
+  for (const name of ['.wf-box', '.wf-name', '.wf-role', '.screen-error', '.wf-frame']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
 });
 
-test('C5n dev 4: workflowFailLine folds newlines and runs of spaces in the error texts to one space', () => {
-  const line = workflowFailLine({ what: 'w', boxNames: [], errors: ['Error:\n  the  door\n\tlost'] });
-  assert.equal(line, 'READ seats-refused-reason: FAIL w; the Workflow tab draws these seat boxes: none; its error texts: Error: the door lost');
+test('C5n dev 5: the driver holds no .project-error, no querySelector of .n and no dragstart', () => {
+  const text = DRIVER_TEXT();
+  assert.equal(text.includes('.project-error'), false, 'the driver still names .project-error');
+  assert.equal(text.includes("querySelector('.n')"), false, "the driver still names querySelector('.n')");
+  assert.equal(text.includes("'dragstart'"), false, 'the driver still names dragstart');
+});
+
+test('C5n dev 5: the driver clicks the developer role button with a real click', () => {
+  assert.ok(DRIVER_TEXT().includes('roleButton.click()'), 'the driver does not click the role button');
+});
+
+test('C5n dev 5: the driver names the two role button failure texts and the developer box failure', () => {
+  const text = DRIVER_TEXT();
+  for (const name of [
+    'the developer role button was not found',
+    'the developer role button is disabled (the seat has no seat file, or the page is locked)',
+    'the developer box was not found',
+  ]) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test('C5n dev 5: the driver waits for the developer box alone, before the role button click', () => {
+  const text = DRIVER_TEXT();
+  assert.ok(text.includes("want: ['developer']"), 'the driver does not wait for the developer box alone');
+  assert.ok(text.indexOf('workflowBoxesReading(') < text.indexOf('roleButton.click()'), 'the box is not waited for before the click');
+});
+
+test('C5n dev 5: the driver prints the PICTURE line before the FAIL line in failWith', () => {
+  const text = DRIVER_TEXT();
+  const failWith = text.indexOf('const failWith');
+  const picture = text.indexOf('say(`PICTURE ${shotFail}`)', failWith);
+  const fail = text.indexOf('workflowFailLine({ what, frameText })', failWith);
+  assert.ok(failWith !== -1 && picture !== -1 && fail !== -1, 'failWith does not print a picture and then a FAIL line');
+  assert.ok(picture < fail, 'the PICTURE line does not come before the FAIL line');
 });
