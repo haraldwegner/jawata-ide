@@ -24,7 +24,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { launchArgumentsWithPlugins, lspRequestBytes, lspNotificationBytes, lspAnswerOf, mavenAsksPlan, mavenAnswerSettled, javaProgramPath, pickerAnswerPath, openLabelOf, acceptButtonLabelled } from './java-maven-reads.mjs';
+import { launchArgumentsWithPlugins, lspRequestBytes, lspNotificationBytes, lspAnswerOf, mavenAsksPlan, mavenAnswerSettled, javaProgramPath, pickerAnswerPath, acceptButtonLabelled } from './java-maven-reads.mjs';
 import { makeStandInPath, assertNoRealAgent } from './agent-path.mjs';
 import { serveReading, realServerSettings } from './java-real-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
@@ -34,6 +34,8 @@ import { appFailureBlock } from './window-reads.mjs';
 import { pressChord } from './java-commands-keys.mjs';
 import { serveGate, bridgeGate, startBridgeOf, serverFailureLines } from './java-commands-preflight.mjs';
 import { paletteReading, paletteRowsOf, clickRevealedNode } from './java-commands-window.mjs';
+import { POPUP_ACCEPT_LABEL, closePopUp } from './java-commands-popup.mjs';
+import { fixturePom } from './java-commands-fixture.mjs';
 import { waitForExtension } from './java-commands-ready.mjs';
 import {
   toastReading, moduleInfoReading, pasteReading, snippetReading,
@@ -82,7 +84,6 @@ const PALETTE = [
 // The constants engineSymbolsOf reads, with the values java-maven-check.mjs gives them.
 const NEW_FOLDER_PARENT = SHOTS;
 const PROJECT_NAME = 'project';
-const BUILT_EXTENSION = join(ROOT, 'plugins', 'jawata-java', 'extension', 'dist', 'extension.js');
 const WAIT = { engineAskMs: 2000, engineAnswerMs: 60000, settleMs: 800, dialogMs: 1500, docMs: 15000, pollMs: 500 };
 
 /**
@@ -146,12 +147,10 @@ function bridgePids(appPid, engineJar) {
 /**
  * A copy of java-maven-check.mjs's openFolderInPopUp (its Open pop-up answer, line 104 there). It answers the in-app Open pop-up:
  * the location toggle is opened when shown, the path field is focused, the path is typed (pickerAnswerPath), Enter is pressed,
- * then the accept button of the label read from the built extension is clicked and the pop-up must close. A file dialog takes a
+ * then the accept button of the label given (Theia's own `Open`) is clicked and the pop-up must close. A file dialog takes a
  * file path the same way. A step that does not finish throws, naming it.
  */
-async function openFolderInPopUp(page, parent) {
-  const label = openLabelOf(readFileSync(BUILT_EXTENSION, 'utf8'));
-  if (label === null) throw new Error(`no openLabel in the built extension file ${BUILT_EXTENSION}`);
+async function answerFolderPopUp(page, parent, label) {
   const waitStep = async (check, step) => {
     const until = Date.now() + WAIT.docMs;
     while (Date.now() < until) {
@@ -188,6 +187,20 @@ async function openFolderInPopUp(page, parent) {
   }, `the accept button ${label} of the folder pop-up`);
   await page.mouse.click(accept.x, accept.y);
   await waitStep(async () => dialogClosed(await readDialogs(page)), 'the folder pop-up to close');
+}
+
+/**
+ * Answers the folder pop-up with the accept label of its dialog: Theia's own `Open` unless a command passes an openLabel. A step
+ * that does not finish closes the pop-up with Escape (closePopUp) before the error is thrown, so one failure never leaves the
+ * palette covered for the next command.
+ */
+async function openFolderInPopUp(page, parent, label = POPUP_ACCEPT_LABEL) {
+  try {
+    await answerFolderPopUp(page, parent, label);
+  } catch (error) {
+    await closePopUp({ page, readDialogs, dialogClosed, sleep, settleMs: WAIT.settleMs, attempts: 5 });
+    throw error;
+  }
 }
 
 /** Waits up to ms for a file on disk; returns its text, or '' when it never appears. */
@@ -270,10 +283,8 @@ function freshFixtures(javaCommand) {
   mkdirSync(join(PROJECT2, 'src', 'main', 'java', 'demo', 'c'), { recursive: true });
   mkdirSync(PASTE_SRC, { recursive: true });
   mkdirSync(EXTRA_LIBS, { recursive: true });
-  const pom = '<project><modelVersion>4.0.0</modelVersion><artifactId>demo</artifactId><properties>'
-    + '<maven.compiler.release>21</maven.compiler.release></properties></project>\n';
-  writeFileSync(join(PROJECT, 'pom.xml'), pom);
-  writeFileSync(join(PROJECT2, 'pom.xml'), pom);
+  writeFileSync(join(PROJECT, 'pom.xml'), fixturePom('demo'));
+  writeFileSync(join(PROJECT2, 'pom.xml'), fixturePom('demo2'));
   writeFileSync(join(PROJECT, 'src', 'main', 'java', 'demo', 'a', 'Hello.java'),
     'package demo.a;\npublic class Hello {\n  public static void main(String[] args) {}\n}\n');
   writeFileSync(join(PROJECT, 'src', 'main', 'java', 'demo', 'b', 'Other.java'), 'package demo.b;\npublic class Other {}\n');
