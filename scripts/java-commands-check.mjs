@@ -15,7 +15,7 @@
 //    folder replaced by the four parts of packages/vscode-java; launchArgumentsWithPlugins passes that copy to the app.
 //  - the built-extension check: the copy's package.json lists the twelve command ids and its dist/extension.js exists.
 //  - clean-workspace: the language bridge is the `--lsp` child process; it is read through `ps` only and never signalled.
-//  - list-source-paths: the JSON is read from the app log of this run (the run folder's log file), not from the Output panel.
+//  - list-source-paths: the JSON is read from the text of the Output channel `jawata Java` in the window, not from the app log.
 //  - engineSymbolsOf is a copy of java-maven-check.mjs's workspace/symbol read, with the constants it uses; it ends its bridge by
 //    closing the bridge's stdin, never by a signal.
 //  - the snippets prefix is read from snippets/java.json of the copy (the first prefix in that file).
@@ -316,6 +316,21 @@ async function runPalette(page, title) {
   await sleep(1500);
 }
 
+/**
+ * Opens the Output channel named name in the window: F1, the command Output: Show Output Channel..., then the name in its picker.
+ * GUESS: the command title and the picker are Theia's; confirm on the next window run.
+ */
+async function openOutputChannel(page, name) {
+  await page.keyboard.press('F1');
+  await sleep(500);
+  await page.keyboard.type('Output: Show Output Channel...');
+  await page.keyboard.press('Enter');
+  await sleep(WAIT.settleMs);
+  await page.keyboard.type(name);
+  await page.keyboard.press('Enter');
+  await sleep(WAIT.settleMs);
+}
+
 /** The app's settings file of this run folder, read as text; used by the add-runtime reading. */
 function settingsTextOf(homeFolder) {
   return readFileSync(join(homeFolder, '.theia', 'settings.json'), 'utf8');
@@ -431,11 +446,11 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
   }
   if (short === 'list-source-paths') {
     await runPalette(page, title);
+    await openOutputChannel(page, 'jawata Java');
     const folder = join(PROJECT, 'src', 'extra', 'java');
-    const logPath = join(SHOTS, `app-${basename(folders.home)}.log`);
-    // The answer is written some moments after the command: the log is polled until its reading is ok.
+    // The answer is written some moments after the command: the Output panel text of the channel is polled until its reading is ok.
     const polled = await pollUntil({
-      read: async () => sourcePathReading({ logText: existsSync(logPath) ? readFileSync(logPath, 'utf8') : '', folder }),
+      read: async () => sourcePathReading({ logText: await page.evaluate(() => document.body.innerText), folder }),
       accept: (line) => line.includes(': ok'),
       sleep,
       pollMs: WAIT.pollMs,
@@ -561,6 +576,16 @@ async function main() {
     return 2;
   }
   freshFixtures(javaCommand);
+  // The engine reads library entries of the raw classpath from the project's .classpath (kind lib) when the project is loaded,
+  // so the jar and the file exist before the app starts.
+  if (makeExtraJars(javaCommand)) {
+    writeFileSync(join(PROJECT, '.classpath'), [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<classpath>',
+      `<classpathentry kind="lib" path="${join(EXTRA_LIBS, 'lib.jar')}"/>`,
+      '</classpath>',
+    ].join('\n') + '\n');
+  }
   let puppeteer;
   try {
     puppeteer = await import('puppeteer-core');

@@ -173,11 +173,35 @@ test('source-attach and the source-path branches read the page before the palett
   assert.ok(wait < branch.indexOf('toastReading({ short, page: toast })'), 'waitForNewToast runs before toastReading');
 });
 
-test('list-source-paths polls the log before sourcePathReading', () => {
+test('list-source-paths polls the page text with pollUntil before sourcePathReading', () => {
   const branch = SOURCE.slice(SOURCE.indexOf("short === 'list-source-paths'"), SOURCE.indexOf("short === 'create-module-info'"));
   const poll = branch.indexOf('pollUntil(');
   const reading = branch.indexOf('sourcePathReading({');
   assert.ok(poll >= 0 && poll < reading, 'pollUntil runs before sourcePathReading');
+  assert.match(branch, /document\.body\.innerText/);
+});
+
+test('the source-attach library entry is written into the project .classpath before the app starts', () => {
+  const setup = SOURCE.slice(SOURCE.indexOf('freshFixtures(javaCommand);'), SOURCE.indexOf('app = await startApp('));
+  assert.match(setup, /makeExtraJars\(javaCommand\)/);
+  assert.match(setup, /\.classpath/);
+  assert.match(setup, /kind="lib"/);
+  assert.match(setup, /join\(EXTRA_LIBS, 'lib\.jar'\)/);
+  assert.doesNotMatch(setup, /kind="src"/);
+});
+
+test('the Output channel jawata Java is opened once by openOutputChannel, before the list-source-paths poll', () => {
+  assert.ok(SOURCE.indexOf('async function openOutputChannel(') >= 0, 'openOutputChannel is defined');
+  const branch = SOURCE.slice(SOURCE.indexOf("short === 'list-source-paths'"), SOURCE.indexOf("short === 'create-module-info'"));
+  const call = "openOutputChannel(page, 'jawata Java')";
+  assert.equal(branch.split(call).length - 1, 1, 'the channel is opened once in the branch');
+  assert.ok(branch.indexOf(call) < branch.indexOf('pollUntil('), 'the channel is opened before the poll');
+});
+
+test('the list-source-paths branch reads the page text, not a file', () => {
+  const branch = SOURCE.slice(SOURCE.indexOf("short === 'list-source-paths'"), SOURCE.indexOf("short === 'create-module-info'"));
+  assert.match(branch, /document\.body\.innerText/);
+  assert.doesNotMatch(branch, /readFileSync\(logPath/);
 });
 
 test('snippetsCheck polls the widget until it holds text not Loading, and the single 800 ms read is gone', () => {

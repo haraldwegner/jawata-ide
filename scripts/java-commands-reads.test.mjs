@@ -198,6 +198,36 @@ test('sourcePathReading FAIL when the logged answer does not name the folder', (
     'READ java-cmd-list-source-paths: FAIL the answer does not name /work/app/gen');
 });
 
+test('sourcePathReading is ok when the row objects of the answer name the folder', () => {
+  const logText = JSON.stringify({ ok: true, sourcePaths: [{ path: '/work/app/gen', output: '/work/app/bin' }], libraries: [] }, null, 2);
+  assert.equal(sourcePathReading({ logText, folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: ok the source paths include /work/app/gen');
+});
+
+test('sourcePathReading reads the answer inside a page text that holds other braces', () => {
+  const answer = JSON.stringify({ ok: true, sourcePaths: [{ path: '/work/app/gen', output: '/work/app/bin' }], libraries: [] }, null, 2);
+  const logText = 'public class Hello { }\n' + answer + '\n{ not json }\n';
+  assert.equal(sourcePathReading({ logText, folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: ok the source paths include /work/app/gen');
+});
+
+test('sourcePathReading FAIL when the rows name only another folder', () => {
+  const logText = JSON.stringify({ ok: true, sourcePaths: [{ path: '/work/app/src' }] });
+  assert.equal(sourcePathReading({ logText, folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: FAIL the answer does not name /work/app/gen');
+});
+
+test('sourcePathReading FAIL when the answer is not ok even though a row names the folder', () => {
+  const logText = JSON.stringify({ ok: false, sourcePaths: [{ path: '/work/app/gen', output: null }] });
+  assert.equal(sourcePathReading({ logText, folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: FAIL the answer does not name /work/app/gen');
+});
+
+test('sourcePathReading FAIL when the text holds no JSON at all', () => {
+  assert.equal(sourcePathReading({ logText: 'no answer was printed here', folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: FAIL the answer does not name /work/app/gen');
+});
+
 test('debuggerReading is ok when the control was found and the effect seen with no error', () => {
   assert.equal(debuggerReading({ request: 'pause', controlFound: true, effectSeen: true, errorText: '', effect: 'the thread stopped' }),
     'READ java-dap-pause: ok the thread stopped');

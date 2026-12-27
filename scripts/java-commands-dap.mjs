@@ -236,7 +236,8 @@ const PROJECT_LOOP_SOURCE = 'package demo.a;\n\npublic class Loop {\n  public st
  * path as its argument) and the Loop source under src/main/java/demo/a, presses F5 and polls until a session shows or docMs has passed.
  * GUESSES, to be confirmed at the next window run: F5 starts the configuration when the editor or the Debug view has the focus; the
  * engine finds demo.a.Loop in the project model after the file is written; the selector below (.theia-debug-session, or a Pause title
- * or aria-label) is the session's element in the window.
+ * or aria-label) is the session's element in the window. The configuration carries the project folder as `cwd` because the engine finds
+ * the loaded project by it and takes the classpath from it (a launch with a main class and neither classpath nor folder is refused).
  *
  * @param {{page: object, sleep: function, wait: {settleMs: number, pollMs: number, docMs: number}, projectFolder: string, flagPath: string}} options the window, the wait helper and the folders
  * @returns {Promise<{started: boolean}>} started true when a session shows within docMs, else false
@@ -244,7 +245,7 @@ const PROJECT_LOOP_SOURCE = 'package demo.a;\n\npublic class Loop {\n  public st
 export async function startDebugSession({ page, sleep, wait, projectFolder, flagPath }) {
   const configDir = join(projectFolder, '.theia');
   mkdirSync(configDir, { recursive: true });
-  const launch = { version: '0.2.0', configurations: [{ type: 'jawata', request: 'launch', name: 'Loop', mainClass: 'demo.a.Loop', args: [flagPath] }] };
+  const launch = { version: '0.2.0', configurations: [{ type: 'jawata', request: 'launch', name: 'Loop', cwd: projectFolder, mainClass: 'demo.a.Loop', args: [flagPath] }] };
   writeFileSync(join(configDir, 'launch.json'), JSON.stringify(launch, null, 2));
   const sourceFolder = join(projectFolder, 'src', 'main', 'java', 'demo', 'a');
   mkdirSync(sourceFolder, { recursive: true });

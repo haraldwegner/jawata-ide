@@ -58,6 +58,30 @@ test('startDebugSession writes the launch configuration and the Loop source into
   });
 });
 
+test('startDebugSession writes a launch configuration whose cwd is the project folder, with the main class and the flag path', async () => {
+  const { startDebugSession } = await import('./java-commands-dap.mjs');
+  await withProject(async projectFolder => {
+    const flagPath = join(projectFolder, 'flag');
+    await startDebugSession({ page: standIn({ sessionShown: false }), sleep: noSleep, wait: WAIT, projectFolder, flagPath });
+    const launch = JSON.parse(readFileSync(join(projectFolder, '.theia', 'launch.json'), 'utf8'));
+    const [configuration] = launch.configurations;
+    assert.equal(configuration.cwd, projectFolder);
+    assert.equal(configuration.mainClass, 'demo.a.Loop');
+    assert.deepEqual(configuration.args, [flagPath]);
+  });
+});
+
+test('the launch configuration written by startDebugSession keeps type jawata and request launch', async () => {
+  const { startDebugSession } = await import('./java-commands-dap.mjs');
+  await withProject(async projectFolder => {
+    await startDebugSession({ page: standIn({ sessionShown: false }), sleep: noSleep, wait: WAIT, projectFolder, flagPath: join(projectFolder, 'flag') });
+    const launch = JSON.parse(readFileSync(join(projectFolder, '.theia', 'launch.json'), 'utf8'));
+    const [configuration] = launch.configurations;
+    assert.equal(configuration.type, 'jawata');
+    assert.equal(configuration.request, 'launch');
+  });
+});
+
 test('startDebugSession presses F5 once and answers started true when the session shows', async () => {
   const { startDebugSession } = await import('./java-commands-dap.mjs');
   await withProject(async projectFolder => {

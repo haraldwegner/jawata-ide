@@ -144,19 +144,46 @@ export function runtimeReading({ settingsText, name, path }) {
   return `READ java-cmd-add-runtime: FAIL jawataJava.runtimes does not hold ${name}: ${path}`;
 }
 
-/** The source-path list reading: reads the JSON answer in the log and is ok when it is ok and names the folder. */
-export function sourcePathReading({ logText, folder }) {
-  let answer = null;
-  const start = logText.indexOf('{');
-  const end = logText.lastIndexOf('}');
-  if (start !== -1 && end > start) {
-    try {
-      answer = JSON.parse(logText.slice(start, end + 1));
-    } catch {
-      answer = null;
+/** The end index of the balanced JSON object that starts at `start`, string literals respected; -1 when it never closes. */
+function balancedObjectEnd(text, start) {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') {
+      inString = true;
+    } else if (c === '{') {
+      depth++;
+    } else if (c === '}') {
+      depth--;
+      if (depth === 0) return i;
     }
   }
-  if (answer !== null && answer.ok === true && (answer.sourcePaths ?? []).includes(folder)) {
+  return -1;
+}
+
+/**
+ * The source-path list reading: the logText is the page text of the Output panel and holds other braces,
+ * so each '{' is tried as the start of a balanced JSON object; the first parsed object with a sourcePaths array is the answer.
+ * It is ok when it is ok and an entry names the folder, as a string or as a row object whose path is the folder.
+ */
+export function sourcePathReading({ logText, folder }) {
+  let answer = null;
+  for (let start = logText.indexOf('{'); start !== -1 && answer === null; start = logText.indexOf('{', start + 1)) {
+    const end = balancedObjectEnd(logText, start);
+    if (end === -1) continue;
+    try {
+      const parsed = JSON.parse(logText.slice(start, end + 1));
+      if (parsed !== null && Array.isArray(parsed.sourcePaths)) answer = parsed;
+    } catch {
+      // not a JSON object starting here; try the next brace
+    }
+  }
+  const names = entry => entry === folder || (entry !== null && typeof entry === 'object' && entry.path === folder);
+  if (answer !== null && answer.ok === true && answer.sourcePaths.some(names)) {
     return `READ java-cmd-list-source-paths: ok the source paths include ${folder}`;
   }
   return `READ java-cmd-list-source-paths: FAIL the answer does not name ${folder}`;
