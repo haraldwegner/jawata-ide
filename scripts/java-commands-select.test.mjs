@@ -1,0 +1,54 @@
+// Tests for scripts/java-commands-select.mjs: the --only argument of the Java command window check.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ALL_READ_NAMES, parseOnly } from './java-commands-select.mjs';
+import { JAVA_COMMAND_SHORTS } from './java-commands-reads.mjs';
+
+test('no argument gives selected null', () => {
+  assert.deepEqual(parseOnly([]), { ok: true, selected: null });
+});
+
+test('--only=java-cmd-compile gives exactly that name', () => {
+  assert.deepEqual(parseOnly(['--only=java-cmd-compile']), { ok: true, selected: ['java-cmd-compile'] });
+});
+
+test('two names come back in ALL_READ_NAMES order, compile first', () => {
+  assert.deepEqual(parseOnly(['--only=java-dap-pause,java-cmd-compile']), {
+    ok: true,
+    selected: ['java-cmd-compile', 'java-dap-pause'],
+  });
+});
+
+test('duplicates are kept once', () => {
+  assert.deepEqual(parseOnly(['--only=java-cmd-compile,java-cmd-compile']), { ok: true, selected: ['java-cmd-compile'] });
+});
+
+test('spaces around a name are ignored', () => {
+  assert.deepEqual(parseOnly(['--only= java-cmd-compile , java-dap-pause ']), {
+    ok: true,
+    selected: ['java-cmd-compile', 'java-dap-pause'],
+  });
+});
+
+test('an unknown name gives ok false with the unknown name message', () => {
+  assert.deepEqual(parseOnly(['--only=java-cmd-nothing']), { ok: false, message: 'unknown name java-cmd-nothing' });
+});
+
+test('an empty value gives the empty-value message', () => {
+  assert.deepEqual(parseOnly(['--only=']), { ok: false, message: '--only needs at least one READ name' });
+});
+
+test('the three settings names are accepted', () => {
+  const names = ['jawata.formatter.profile', 'jawata.annotation.processing', 'jawataJava.runtimes'];
+  assert.deepEqual(parseOnly([`--only=${names.join(',')}`]), {
+    ok: true,
+    selected: ['jawata.formatter.profile', 'jawata.annotation.processing', 'jawataJava.runtimes'],
+  });
+});
+
+test('ALL_READ_NAMES has 22 entries and its java-cmd part equals JAVA_COMMAND_SHORTS prefixed with java-cmd-, then the snippets name', () => {
+  assert.equal(ALL_READ_NAMES.length, 22);
+  const cmd = ALL_READ_NAMES.filter((name) => name.startsWith('java-cmd-'));
+  assert.deepEqual(cmd, [...JAVA_COMMAND_SHORTS.map((entry) => `java-cmd-${entry.short}`), 'java-cmd-snippets']);
+  assert.equal(cmd.length, 13);
+});

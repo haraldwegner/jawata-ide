@@ -1,0 +1,278 @@
+// Text tests for scripts/java-commands-check.mjs: they read the driver's file text, they do not run it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const SOURCE = readFileSync(join(here, 'java-commands-check.mjs'), 'utf8');
+
+const SHORTS = [
+  'update-project', 'import-project', 'compile', 'build', 'clean-workspace', 'add-runtime',
+  'source-attach', 'add-source-path', 'remove-source-path', 'list-source-paths',
+  'create-module-info', 'paste', 'snippets',
+];
+
+const TITLES = [
+  'Update Project Configuration', 'Import Java Projects into Workspace', 'Compile Workspace',
+  'Rebuild Projects', 'Clean the Java Workspace', 'Add a Java Runtime', 'Attach Source to a Library',
+  'Add Folder to Java Source Path', 'Remove Folder from Java Source Path', 'List Java Source Paths',
+  'Create module-info.java', 'Paste Files and Fix Package',
+];
+
+const COMMAND_IDS = [
+  'java.projectConfiguration.update', 'java.project.import.command', 'java.workspace.compile',
+  'java.project.build', 'java.clean.workspace', 'java.runtimes.add',
+  'java.project.updateSourceAttachment.command', 'java.project.addToSourcePath.command',
+  'java.project.removeFromSourcePath.command', 'java.project.listSourcePaths.command',
+  'java.project.createModuleInfo.command', 'java.action.filesExplorerPasteAction',
+];
+
+test('the driver imports the reads module and the dap module and calls runDapChecks with the six-name context', () => {
+  assert.match(SOURCE, /from '\.\/java-commands-reads\.mjs'/);
+  assert.match(SOURCE, /from '\.\/java-commands-dap\.mjs'/);
+  assert.match(SOURCE, /await runDapChecks\(\{(?:[^{}]|\{[^{}]*\})*\bpage\b(?:[^{}]|\{[^{}]*\})*\}\)/s);
+  for (const name of ['page', 'say', 'picture', 'sleep', 'wait', 'projectFolder', 'javaCommand', 'shotsFolder']) {
+    assert.match(SOURCE, new RegExp(`\\b${name}\\b`), `runDapChecks context names ${name}`);
+  }
+  assert.match(SOURCE, /FAIL java-dap: /, 'a throw in runDapChecks prints the java-dap FAIL line');
+});
+
+test('the driver opens the palette with F1 and presses Enter with real input', () => {
+  assert.match(SOURCE, /'F1'/);
+  assert.match(SOURCE, /'Enter'/);
+});
+
+test('the driver names each of the thirteen command shorts', () => {
+  for (const short of SHORTS) {
+    assert.ok(SOURCE.includes(`'${short}'`) || SOURCE.includes(`java-cmd-${short}`) || SOURCE.includes(`${short}:`),
+      `short ${short} appears in the driver`);
+  }
+});
+
+test('the driver names each of the twelve palette titles', () => {
+  for (const title of TITLES) {
+    assert.ok(SOURCE.includes(title), `title "${title}" appears in the driver`);
+  }
+});
+
+test('the driver copies the extension into a plugins copy under /tmp and passes it through launchArgumentsWithPlugins', () => {
+  assert.match(SOURCE, /\/tmp\/28l-java-commands-check\/plugins-copy/);
+  assert.match(SOURCE, /launchArgumentsWithPlugins\(/);
+  for (const part of ['package.json', 'readme.md', 'snippets', 'dist']) {
+    assert.ok(SOURCE.includes(part), `the copy takes ${part}`);
+  }
+  assert.doesNotMatch(SOURCE, /ROOT[^\n]*plugins[^\n]*writeFile|writeFile[^\n]*ROOT[^\n]*plugins/,
+    'the driver never writes under the repository plugins folder');
+});
+
+test('the driver checks the built extension and prints the run package-build FAIL line with exit 2', () => {
+  for (const id of COMMAND_IDS) {
+    assert.ok(SOURCE.includes(id), `command id ${id} is checked`);
+  }
+  assert.ok(SOURCE.includes('dist/extension.js'), 'the built extension file is checked');
+  assert.match(SOURCE, /FAIL java-commands-check: the built extension lacks /);
+  assert.match(SOURCE, /run package-build for packages\/vscode-java in \/tmp\/28l-chat-merge first/);
+  assert.match(SOURCE, /process\.exit\(2\)/);
+});
+
+test('the driver reads JAWATA_ENGINE_JAR and JAWATA_CHAT_SOURCE from the environment', () => {
+  assert.ok(SOURCE.includes('JAWATA_ENGINE_JAR'));
+  assert.ok(SOURCE.includes('JAWATA_CHAT_SOURCE'));
+});
+
+test('every READ line goes through the one helper that takes the picture first, so no say( comes before a picture(', () => {
+  assert.match(SOURCE, /async function reportLine\(page, point, line\)/);
+  assert.match(SOURCE, /reportLine\(/);
+  const lines = SOURCE.split('\n');
+  lines.forEach((line, i) => {
+    if (/say\(\s*['`]READ /.test(line)) {
+      assert.fail(`line ${i + 1} prints a READ with say( instead of reportLine(`);
+    }
+  });
+  const helper = SOURCE.slice(SOURCE.indexOf('async function reportLine('));
+  assert.ok(helper.indexOf('picture(') < helper.indexOf('say('), 'the helper takes the picture before it prints');
+});
+
+test('the driver has a 900 s deadline constant and prints the not reached before the 900 s limit text', () => {
+  assert.match(SOURCE, /900/);
+  assert.ok(SOURCE.includes('not reached before the 900 s limit'));
+});
+
+test('the driver prints the three settingNotBuiltLine lines for the settings', () => {
+  const calls = SOURCE.match(/settingNotBuiltLine\(/g) ?? [];
+  assert.equal(calls.length >= 3, true, 'at least three settingNotBuiltLine calls');
+  for (const name of ['jawata.formatter.profile', 'jawata.annotation.processing', 'jawataJava.runtimes']) {
+    assert.ok(SOURCE.includes(name), `setting ${name} is named`);
+  }
+  assert.doesNotMatch(SOURCE, /jawataJava\.runtimes \(waits/);
+});
+
+test('the driver never prints the engine token or the serve key', () => {
+  assert.doesNotMatch(SOURCE, /console\.log\([^)]*(engineToken|JAWATA_KEY)/);
+  assert.doesNotMatch(SOURCE, /say\([^)]*(engineToken|JAWATA_KEY)/);
+});
+
+test('the driver stops the app it started in a finally block', () => {
+  assert.match(SOURCE, /finally\s*\{[\s\S]*stopApp\(/);
+});
+
+test('the driver imports parseOnly and calls it on process.argv before it starts anything', () => {
+  assert.match(SOURCE, /import \{[^}]*\bparseOnly\b[^}]*\} from '\.\/java-commands-select\.mjs'/);
+  assert.match(SOURCE, /parseOnly\(process\.argv\.slice\(2\)\)/);
+  const callAt = SOURCE.indexOf('parseOnly(process.argv.slice(2))');
+  assert.ok(callAt > 0 && callAt < SOURCE.indexOf('async function main'), 'the parse is outside and before main');
+  assert.ok(SOURCE.indexOf('startApp(') > callAt, 'the parse comes before the app starts');
+});
+
+test('the driver exits 2 on a refused --only argument and passes only in the runDapChecks context', () => {
+  assert.match(SOURCE, /FAIL java-commands-check: \$\{parsed\.message\}/);
+  assert.match(SOURCE, /!parsed\.ok[\s\S]{0,200}process\.exit\(2\)/);
+  assert.match(SOURCE, /runDapChecks\(\{(?:[^{}]|\{[^{}]*\})*\bonly\b(?:[^{}]|\{[^{}]*\})*\}\)/s);
+});
+
+test('the driver carries the usage comment for --only at its top', () => {
+  assert.ok(SOURCE.slice(0, 2000).includes('--only=<READ name>[,<READ name>...]'));
+});
+
+test('the driver contains no pkill, killall or process.kill', () => {
+  assert.doesNotMatch(SOURCE, /pkill|killall|process\.kill\(/);
+});
+
+test('the driver imports makeStandInPath and assertNoRealAgent, calls both, and passes standIn to the app start', () => {
+  assert.match(SOURCE, /import \{[^}]*\bmakeStandInPath\b[^}]*\} from '\.\/agent-path\.mjs'/);
+  assert.match(SOURCE, /import \{[^}]*\bassertNoRealAgent\b[^}]*\} from '\.\/agent-path\.mjs'/);
+  assert.match(SOURCE, /makeStandInPath\(folders\.home\)/);
+  assert.match(SOURCE, /assertNoRealAgent\(standIn, standIn\)/);
+  assert.match(SOURCE, /uxLaunchEnvironment\(process\.env, \{ home: folders\.home, standIn \}\)/);
+});
+
+test('the driver defines engineSymbolsOf and calls symbolsReading for update-project and import-project', () => {
+  assert.match(SOURCE, /async function engineSymbolsOf\(/);
+  assert.match(SOURCE, /symbolsReading\(/);
+  assert.match(SOURCE, /'update-project'[\s\S]{0,400}symbolsReading\(|symbolsReading\([\s\S]{0,400}'update-project'/);
+  assert.match(SOURCE, /'import-project'[\s\S]{0,400}symbolsReading\(|symbolsReading\([\s\S]{0,400}'import-project'/);
+});
+
+test('the driver calls bridgeRestartReading for clean-workspace and reads the bridge pids with execFileSync and ps', () => {
+  assert.match(SOURCE, /bridgeRestartReading\(/);
+  assert.match(SOURCE, /execFileSync\(\s*'ps'/);
+  assert.match(SOURCE, /--lsp/);
+});
+
+test('the driver prints no serve address, key or token through console.log', () => {
+  assert.doesNotMatch(SOURCE, /console\.log\([^)]*(serve\.address|serve\.key|address|token)/);
+});
+
+test('the header no longer says engineSymbolsOf is not copied', () => {
+  assert.doesNotMatch(SOURCE, /NOT copied from java-maven-check/);
+});
+
+test('the driver has no symbolLines, no App.java and no App query', () => {
+  assert.doesNotMatch(SOURCE, /symbolLines/);
+  assert.doesNotMatch(SOURCE, /App\.java/);
+  assert.doesNotMatch(SOURCE, /'App'/);
+});
+
+test('the driver writes Added.java after startApp and queries Added for update-project', () => {
+  const started = SOURCE.indexOf('app = await startApp(');
+  const written = SOURCE.indexOf("'Added.java'");
+  assert.ok(started > 0 && written > started, 'Added.java is written after the startApp call');
+  assert.match(SOURCE, /query: 'Added'/);
+  assert.match(SOURCE, /className: 'Added'/);
+});
+
+test('the driver queries Third for import-project and answers its pop-up with project2', () => {
+  assert.match(SOURCE, /query: 'Third'/);
+  assert.match(SOURCE, /className: 'Third'/);
+  assert.match(SOURCE, /openFolderInPopUp\(page, PROJECT2\)/);
+});
+
+test('the driver defines openFolderInPopUp and calls it for the pop-up commands', () => {
+  assert.match(SOURCE, /async function openFolderInPopUp\(/);
+  assert.match(SOURCE, /openFolderInPopUp\(page, join\(EXTRA_LIBS/);
+  assert.match(SOURCE, /openFolderInPopUp\(page, folder\)/);
+});
+
+test('the driver calls errorToastReading for compile and build, bridgeRestartReading, moduleInfoReading and sourcePathReading', () => {
+  assert.match(SOURCE, /errorToastReading\(/);
+  assert.match(SOURCE, /bridgeRestartReading\(/);
+  assert.match(SOURCE, /moduleInfoReading\(/);
+  assert.match(SOURCE, /sourcePathReading\(/);
+});
+
+test('clean-workspace is the last entry of PALETTE', () => {
+  const block = SOURCE.slice(SOURCE.indexOf('const PALETTE = ['), SOURCE.indexOf('];', SOURCE.indexOf('const PALETTE = [')));
+  const entries = [...block.matchAll(/\['([a-z-]+)'/g)].map((m) => m[1]);
+  assert.equal(entries[entries.length - 1], 'clean-workspace');
+});
+
+test('toastReading is called only for the five commands that have TOAST_TEXT entries', () => {
+  const calls = [...SOURCE.matchAll(/toastReading\(\{\s*short[^}]*\}\)/g)].map((m) => m[0]);
+  for (const call of calls) {
+    assert.match(call, /short(: 'source-attach'|: 'add-source-path'|: 'remove-source-path'|, page)/);
+  }
+  assert.doesNotMatch(SOURCE, /toastReading\(\{ short, page: toast \}\);\s*\n\s*await reportLine\(page, short/);
+});
+
+test('add-runtime types into the pop-up with the page keyboard and reads the settings through runtimeReading', () => {
+  assert.match(SOURCE, /runtimeReading\(/);
+  assert.match(SOURCE, /settingsTextOf\(folders\.home\)/);
+  assert.match(SOURCE, /page\.keyboard\./);
+  assert.doesNotMatch(SOURCE, /page\.evaluate\([^)]*(setValue|dispatchEvent)/);
+});
+
+test('paste copies with Control+C, pastes with Control+V into demo/b and reads the pasted file from disk', () => {
+  assert.match(SOURCE, /pasteReading\(/);
+  assert.match(SOURCE, /Control\+C/);
+  assert.match(SOURCE, /Control\+V/);
+  assert.match(SOURCE, /demo', 'b', 'Pasted\.java'/);
+});
+
+test('snippets open Hello.java through quick open before the snippet is typed', () => {
+  const check = SOURCE.indexOf('async function snippetsCheck(');
+  const opened = SOURCE.indexOf("'Hello.java'", check);
+  const typed = SOURCE.indexOf('const first = Object.values', check);
+  assert.ok(opened > 0, 'Hello.java is typed into quick open inside snippetsCheck');
+  assert.ok(opened > typed, 'Hello.java is opened in the snippets check, after the snippets file is read');
+  assert.match(SOURCE, /Control\+P/);
+});
+
+test('the runDapChecks context has a wait object and a picture that takes page and point', () => {
+  assert.match(SOURCE, /wait: \{/);
+  assert.match(SOURCE, /settleMs/);
+  assert.match(SOURCE, /pollMs/);
+  assert.match(SOURCE, /docMs/);
+  assert.match(SOURCE, /const picture = async \(page, point\)/);
+  assert.match(SOURCE, /javaCommand, shotsFolder/);
+});
+
+test('no void line of an identifier remains in the driver', () => {
+  assert.doesNotMatch(SOURCE, /^\s*void \w+;/m);
+});
+
+test('settingNotBuiltLine is called with the three bare names and never with a parenthesis in the name', () => {
+  assert.match(SOURCE, /settingNotBuiltLine\('jawata\.formatter\.profile'\)/);
+  assert.match(SOURCE, /settingNotBuiltLine\('jawata\.annotation\.processing'\)/);
+  assert.match(SOURCE, /settingNotBuiltLine\('jawataJava\.runtimes'\)/);
+  assert.doesNotMatch(SOURCE, /settingNotBuiltLine\('[^']*\(/);
+});
+
+test('PALETTE lists list-source-paths between add-source-path and remove-source-path', () => {
+  const block = SOURCE.slice(SOURCE.indexOf('const PALETTE = ['), SOURCE.indexOf('];', SOURCE.indexOf('const PALETTE = [')));
+  const entries = [...block.matchAll(/\['([a-z-]+)'/g)].map((m) => m[1]);
+  const at = (name) => entries.indexOf(name);
+  assert.ok(at('add-source-path') < at('list-source-paths'), 'add-source-path comes before list-source-paths');
+  assert.ok(at('list-source-paths') < at('remove-source-path'), 'list-source-paths comes before remove-source-path');
+});
+
+test('the driver resolves its java program with javaProgramPath and no longer uses JAVA_HOME ? join', () => {
+  assert.match(SOURCE, /javaProgramPath\(\{/);
+  assert.match(SOURCE, /import \{[^}]*\bjavaProgramPath\b[^}]*\} from '\.\/java-maven-reads\.mjs'/);
+  assert.doesNotMatch(SOURCE, /process\.env\.JAVA_HOME \? join/);
+});
+
+test('the driver contains the no jar tool FAIL line for source-attach', () => {
+  assert.match(SOURCE, /FAIL source-attach: no jar tool next to /);
+});

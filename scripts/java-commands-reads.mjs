@@ -1,0 +1,218 @@
+// The pure readers of the Java command window check. Each reader takes sample values and answers one line of the check's output.
+
+/** The twelve Java commands the window check reads, by their short name and their command id. */
+export const JAVA_COMMAND_SHORTS = [
+  { short: 'update-project', id: 'java.projectConfiguration.update' },
+  { short: 'import-project', id: 'java.project.import.command' },
+  { short: 'compile', id: 'java.workspace.compile' },
+  { short: 'build', id: 'java.project.build' },
+  { short: 'clean-workspace', id: 'java.clean.workspace' },
+  { short: 'add-runtime', id: 'java.runtimes.add' },
+  { short: 'source-attach', id: 'java.project.updateSourceAttachment.command' },
+  { short: 'add-source-path', id: 'java.project.addToSourcePath.command' },
+  { short: 'remove-source-path', id: 'java.project.removeFromSourcePath.command' },
+  { short: 'list-source-paths', id: 'java.project.listSourcePaths.command' },
+  { short: 'create-module-info', id: 'java.project.createModuleInfo.command' },
+  { short: 'paste', id: 'java.action.filesExplorerPasteAction' },
+];
+
+/** The toast text each command shows after it runs, without the `jawata Java: ` prefix. Only the commands whose toast is fixed text in the sources have one. */
+export const TOAST_TEXT = {
+  'source-attach': 'jawata.project.updateSourceAttachment done',
+  'add-source-path': 'jawata.project.addToSourcePath done',
+  'remove-source-path': 'jawata.project.removeFromSourcePath done',
+  'list-source-paths': 'the source paths are in the log',
+  'create-module-info': 'jawata.project.createModuleInfo done',
+};
+
+/** Cuts a FAIL detail to 160 characters after hiding the value of any token, key, secret or password. */
+function failDetail(text) {
+  return String(text).replace(/\b(token|key|secret|password)=\S*/gi, '$1=<redacted>').slice(0, 160);
+}
+
+/** One line for a command: `READ java-cmd-<short>: ok <detail>` or `READ java-cmd-<short>: FAIL <detail>`. */
+export function cmdLine({ short, ok, detail }) {
+  return ok ? `READ java-cmd-${short}: ok ${detail}` : `READ java-cmd-${short}: FAIL ${failDetail(detail)}`;
+}
+
+/** One line for a debugger request: `READ java-dap-<request>: ok <detail>` or FAIL. */
+export function dapLine({ request, ok, detail }) {
+  return ok ? `READ java-dap-${request}: ok ${detail}` : `READ java-dap-${request}: FAIL ${failDetail(detail)}`;
+}
+
+/** `NOT BUILT: <name>: <why>`. */
+export function notBuiltLine({ name, why }) {
+  return `NOT BUILT: ${name}: ${why}`;
+}
+
+/** `NOT BUILT: <request>: no UI control` for a debugger request. */
+export function notBuiltDebugLine(request) {
+  return `NOT BUILT: ${request}: no UI control`;
+}
+
+/** The fixed NOT BUILT line of one of the three settings. */
+export function settingNotBuiltLine(name) {
+  return `NOT BUILT: ${name}: waits for the engine route`;
+}
+
+/**
+ * The command table of a manifest, read against the built extension's text: one row per Java command, with its title from the
+ * manifest (null when the manifest does not list it) and the list of ids that are missing from the manifest or from the built text.
+ */
+export function commandTable({ manifest, built }) {
+  const listed = manifest?.contributes?.commands ?? [];
+  const rows = JAVA_COMMAND_SHORTS.map(({ short, id }) => {
+    const entry = listed.find(c => c.command === id);
+    return { short, id, title: entry?.title ?? null };
+  });
+  const missing = rows.filter(r => r.title === null || !built.includes(r.id)).map(r => r.id);
+  return { rows, missing };
+}
+
+/** The palette reading of one command: ok when the palette rows offer its title, FAIL with the rows seen otherwise. */
+export function paletteReading({ short, title, rows }) {
+  if (rows.includes(title)) {
+    return `READ java-cmd-${short}: ok offered in the palette`;
+  }
+  return `READ java-cmd-${short}: FAIL the palette does not offer ${title}; rows: ${rows.join(' | ')}`;
+}
+
+/**
+ * The toast reading of one command: ok when the page shows the expected toast, FAIL with the toast drawn or no toast,
+ * and null for a command that has no fixed toast text in the sources.
+ */
+export function toastReading({ short, page }) {
+  const expected = TOAST_TEXT[short];
+  if (expected === undefined) {
+    return null;
+  }
+  const expectedLine = `jawata Java: ${expected}`;
+  if (page.includes(expectedLine)) {
+    return `READ java-cmd-${short}: ok the toast ${expectedLine}`;
+  }
+  const drawn = page.match(/jawata Java: [^\n]*/);
+  if (drawn === null) {
+    return `READ java-cmd-${short}: FAIL no toast`;
+  }
+  return `READ java-cmd-${short}: FAIL the toast drawn is ${drawn[0]}; expected ${expectedLine}`;
+}
+
+/** The module-info reading: ok when module-info.java exists and declares a module, FAIL naming what is missing otherwise. */
+export function moduleInfoReading({ files, moduleText }) {
+  if (!files.includes('module-info.java')) {
+    return 'READ java-cmd-create-module-info: FAIL module-info.java is missing';
+  }
+  if (!/\bmodule\s+[\w.]+\s*\{/.test(moduleText)) {
+    return 'READ java-cmd-create-module-info: FAIL no module declaration in module-info.java';
+  }
+  return 'READ java-cmd-create-module-info: ok module-info.java has a module declaration';
+}
+
+/** The paste reading: ok when the package line changes from another package to the target, FAIL quoting the package line seen after the paste otherwise. */
+export function pasteReading({ before, after, targetPackage }) {
+  const packageOf = text => text.match(/^package\s+([\w.]+);/m);
+  const beforeLine = packageOf(before);
+  const afterLine = packageOf(after);
+  const beforePkg = beforeLine ? beforeLine[1] : null;
+  const afterPkg = afterLine ? afterLine[1] : null;
+  if (afterPkg === targetPackage && beforePkg !== targetPackage) {
+    return `READ java-cmd-paste: ok the package line went from ${beforePkg} to ${afterPkg}`;
+  }
+  const seen = afterLine ? afterLine[0] : 'no package line';
+  return `READ java-cmd-paste: FAIL the package line after the paste is "${seen}", not package ${targetPackage}`;
+}
+
+/** The snippet reading: finds the snippet whose prefix is the typed text, then ok when the suggestion widget offers its name. */
+export function snippetReading({ snippets, typed, widgetTexts }) {
+  const found = Object.entries(snippets).find(([, s]) => [].concat(s.prefix).includes(typed));
+  if (found === undefined) {
+    return `READ java-snippet-${typed}: FAIL no snippet has the prefix ${typed}`;
+  }
+  const [name] = found;
+  if (widgetTexts.some(t => t.includes(name))) {
+    return `READ java-snippet-${typed}: ok the widget offers snippet ${name} for ${typed}`;
+  }
+  return `READ java-snippet-${typed}: FAIL the suggestion widget offers ${widgetTexts.join(' | ')}`;
+}
+
+/** The runtime reading: ok when the settings text holds the runtime entry, FAIL otherwise. */
+export function runtimeReading({ settingsText, name, path }) {
+  const list = JSON.parse(settingsText)['jawataJava.runtimes'] ?? [];
+  if (list.some(r => r.name === name && r.path === path)) {
+    return `READ java-cmd-add-runtime: ok jawataJava.runtimes holds ${name}: ${path}`;
+  }
+  return `READ java-cmd-add-runtime: FAIL jawataJava.runtimes does not hold ${name}: ${path}`;
+}
+
+/** The source-path list reading: reads the JSON answer in the log and is ok when it is ok and names the folder. */
+export function sourcePathReading({ logText, folder }) {
+  let answer = null;
+  const start = logText.indexOf('{');
+  const end = logText.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    try {
+      answer = JSON.parse(logText.slice(start, end + 1));
+    } catch {
+      answer = null;
+    }
+  }
+  if (answer !== null && answer.ok === true && (answer.sourcePaths ?? []).includes(folder)) {
+    return `READ java-cmd-list-source-paths: ok the source paths include ${folder}`;
+  }
+  return `READ java-cmd-list-source-paths: FAIL the answer does not name ${folder}`;
+}
+
+/** The debugger reading: NOT BUILT when no control was found, ok when the effect was seen with no error, FAIL quoting the error otherwise. */
+export function debuggerReading({ request, controlFound, effectSeen, errorText, effect }) {
+  if (!controlFound) {
+    return notBuiltDebugLine(request);
+  }
+  if (effectSeen && !errorText) {
+    return dapLine({ request, ok: true, detail: effect });
+  }
+  return dapLine({ request, ok: false, detail: errorText || 'the effect was not seen' });
+}
+
+/**
+ * The symbols reading: ok when the engine's answer lists the class, FAIL quoting the names the answer holds otherwise,
+ * and FAIL with `no engine answer` when the answer is undefined.
+ */
+export function symbolsReading({ short, symbols, className, why }) {
+  if (symbols === undefined) {
+    return cmdLine({ short, ok: false, detail: 'no engine answer' });
+  }
+  if (symbols.includes(className)) {
+    return cmdLine({ short, ok: true, detail: `the engine lists ${className} (${why})` });
+  }
+  return cmdLine({ short, ok: false, detail: `the engine's answer lists no ${className}: ${symbols.join(', ')}` });
+}
+
+/**
+ * The bridge restart reading: ok when a process id after the command is new and the first id before it is gone,
+ * FAIL when no process runs after the command or no id after it is new.
+ */
+export function bridgeRestartReading({ short, before, after }) {
+  if (after.length === 0) {
+    return cmdLine({ short, ok: false, detail: 'no bridge process after the command' });
+  }
+  const fresh = after.find(id => !before.includes(id));
+  if (fresh === undefined) {
+    return cmdLine({ short, ok: false, detail: `the language bridge was not restarted: pids ${after.join(', ')}` });
+  }
+  return cmdLine({ short, ok: true, detail: `the language bridge restarted: pid ${before[0]} gone, pid ${fresh} started` });
+}
+
+/**
+ * The error toast reading: FAIL quoting the line of the page when it holds the editor's not-found error for the command, ok otherwise.
+ * The two texts are the message the command registry and the contributed-command wrapper draw:
+ *   `command '<id>' not found` (plugin-contribution-handler.js line 406, as `command '${command.id}' not found`);
+ *   `Safe command with handle <handle> not found` (command-registry.js line 190, as `Safe command with handle ${handle} not found`).
+ */
+export function errorToastReading({ short, bodyText, commandId }) {
+  const notFound = line => line === `command '${commandId}' not found` || /^Safe command with handle \S+ not found$/.test(line);
+  const error = bodyText.split('\n').find(notFound);
+  if (error !== undefined) {
+    return cmdLine({ short, ok: false, detail: error });
+  }
+  return cmdLine({ short, ok: true, detail: 'the command ran and the page shows no error (the page draws no answer for this command)' });
+}
