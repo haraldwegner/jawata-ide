@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { driveFunctionBreakpoints, driveRestart, driveTerminate, findControl } from './java-commands-dap.mjs';
+import * as dapModule from './java-commands-dap.mjs';
 
 const SOURCE = readFileSync(new URL('./java-commands-dap.mjs', import.meta.url), 'utf8');
 const REQUESTS = ['attach', 'pause', 'restart', 'exception-breakpoints', 'function-breakpoints', 'terminate'];
@@ -223,4 +224,44 @@ test('driveFunctionBreakpoints types demo.a.Loop.main and the file no longer nam
   await driveFunctionBreakpoints({ page: stand.page, sleep: noSleep, wait: WAIT });
   assert.ok(stand.keys.some(([kind, value]) => kind === 'type' && value === 'demo.a.Loop.main'), 'demo.a.Loop.main is not typed');
   assert.ok(!SOURCE.includes('demo.a.Hello.main'), 'the file still names demo.a.Hello.main');
+});
+
+// run 9e pause: a page stand-in that answers the Pause lookup by its pattern, the stack-frame and error checks by their source text.
+function pausePage({ pauseAt, stackFrame }) {
+  const clicks = [];
+  let pauseLookups = 0;
+  const page = {
+    clicks,
+    async evaluate(fn, pattern) {
+      if (pattern === '^Pause') {
+        pauseLookups += 1;
+        return pauseAt !== null && pauseLookups >= pauseAt ? { x: 10, y: 20 } : null;
+      }
+      if (fn.toString().includes('theia-debug-stack-frame')) { return stackFrame; }
+      return '';
+    },
+    mouse: { async click(x, y) { clicks.push([x, y]); } },
+  };
+  return page;
+}
+
+test('run 9e pause: drivePause waits for the Pause control, clicks it, and answers ok when a stack frame shows', async () => {
+  const page = pausePage({ pauseAt: 3, stackFrame: true });
+  const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: WAIT });
+  assert.deepEqual(page.clicks, [[10, 20]], 'the Pause control was not clicked once at its point');
+  assert.equal(outcome.ok, true);
+});
+
+test('run 9e pause: drivePause answers notBuilt and never clicks when no Pause control ever shows', async () => {
+  const page = pausePage({ pauseAt: null, stackFrame: true });
+  const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: { settleMs: 1, pollMs: 1, docMs: 30 } });
+  assert.deepEqual(outcome, { notBuilt: true });
+  assert.equal(page.clicks.length, 0, 'a control was clicked');
+});
+
+test('run 9e pause: drivePause answers ok false with the no stack frame detail when the Pause control shows but no frame is drawn', async () => {
+  const page = pausePage({ pauseAt: 1, stackFrame: false });
+  const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: { settleMs: 1, pollMs: 1, docMs: 30 } });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.detail, 'no stack frame drawn after the pause');
 });

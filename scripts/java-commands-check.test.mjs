@@ -471,3 +471,28 @@ test('the driver resolves its java program with javaProgramPath and no longer us
 test('the driver contains the no jar tool FAIL line for source-attach', () => {
   assert.match(SOURCE, /FAIL source-attach: no jar tool next to /);
 });
+
+test('run 9e paste: saveAllEditors is an async function that types File: Save All', () => {
+  const start = SOURCE.indexOf('async function saveAllEditors(');
+  assert.ok(start >= 0, 'saveAllEditors is not defined');
+  const body = SOURCE.slice(start, SOURCE.indexOf('\n}\n', start));
+  assert.ok(body.includes('File: Save All'), 'saveAllEditors does not type File: Save All');
+});
+
+test('run 9e paste: the readText of the paste branch calls saveAllEditors only after its own first read', () => {
+  const branch = SOURCE.slice(SOURCE.indexOf("if (short === 'paste')"), SOURCE.indexOf('throw new Error(`no effect reading'));
+  const readText = branch.slice(branch.indexOf('readText:'));
+  const first = readText.indexOf('readFileSync(');
+  const save = readText.indexOf('saveAllEditors(page)');
+  const second = readText.indexOf('readFileSync(', first + 1);
+  assert.ok(first >= 0, 'readText does not read the file');
+  assert.ok(save > first, 'saveAllEditors is not called after the first read');
+  assert.ok(second > save, 'the file is not read again after saveAllEditors');
+});
+
+test('run 9e paste: the paste branch still runs its palette title once and still calls pollPastedText and pasteReading', () => {
+  const branch = SOURCE.slice(SOURCE.indexOf("if (short === 'paste')"), SOURCE.indexOf('throw new Error(`no effect reading'));
+  assert.equal(branch.split('runPalette(page, title)').length - 1, 1, 'runPalette(page, title) is not called exactly once');
+  assert.ok(branch.includes('pollPastedText('), 'pollPastedText is not called');
+  assert.ok(branch.includes('pasteReading('), 'pasteReading is not called');
+});

@@ -308,3 +308,40 @@ test('errorToastReading FAIL quotes the safe-command not-found text', () => {
   assert.equal(errorToastReading({ short: 'compile', bodyText: 'Safe command with handle 7 not found', commandId: 'java.workspace.compile' }),
     'READ java-cmd-compile: FAIL Safe command with handle 7 not found');
 });
+
+test('run 9e list: a logText cut at the top of the answer gives the ok line', () => {
+  const folder = '/work/app/gen';
+  const logText = `{ "ok": true, "sourcePaths": [ {"path": "${folder}", "output": "x"}`;
+  assert.equal(sourcePathReading({ logText, folder }),
+    `READ java-cmd-list-source-paths: ok the source paths include ${folder}`);
+});
+
+test('run 9e list: a logText with only the tail of the answer gives the FAIL line', () => {
+  const folder = '/work/app/gen';
+  const logText = '  "libraries": [ {"path": "/work/app/extra-libs/lib.jar", "sourceAttachment": null} ] }';
+  assert.equal(sourcePathReading({ logText, folder }),
+    `READ java-cmd-list-source-paths: FAIL the answer does not name ${folder}`);
+});
+
+test('run 9e list: a folder that stands only after "libraries" gives the FAIL line', () => {
+  const folder = '/work/app/gen';
+  const logText = `"libraries": [ {"path": "${folder}", "sourceAttachment": null} ]`;
+  assert.equal(sourcePathReading({ logText, folder }),
+    `READ java-cmd-list-source-paths: FAIL the answer does not name ${folder}`);
+});
+
+test('run 9e list: a complete answer naming the folder still gives the ok line', () => {
+  const folder = '/work/app/gen';
+  const logText = JSON.stringify({ ok: true, sourcePaths: [{ path: folder, output: 'x' }], libraries: [] }, null, 2);
+  assert.equal(sourcePathReading({ logText, folder }),
+    `READ java-cmd-list-source-paths: ok the source paths include ${folder}`);
+});
+
+test('run 9e list: the list branch reads the Output editor\'s lines', () => {
+  const source = readFileSync(new URL('./java-commands-check.mjs', import.meta.url), 'utf8');
+  assert.match(source, /async function readOutputEditorText\(/);
+  const start = source.indexOf("short === 'list-source-paths'");
+  const end = source.indexOf("short === 'create-module-info'", start);
+  assert.ok(start !== -1 && end > start, 'the list-source-paths branch is not bounded by its neighbours');
+  assert.ok(source.slice(start, end).includes('readOutputEditorText(page)'), 'the list branch does not call readOutputEditorText(page)');
+});

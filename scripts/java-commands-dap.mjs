@@ -69,7 +69,10 @@ async function until(check, wait, sleep) {
 }
 
 /** pause: the Pause control; the effect is a stack frame in the call stack of the paused thread. */
-async function drivePause({ page, sleep, wait }) {
+export async function drivePause({ page, sleep, wait }) {
+  // the Debug view draws its toolbar a moment after the session starts, so the Pause control is awaited before the click
+  const shown = await until(async () => (await findControl(page, '^Pause')) !== null, wait, sleep);
+  if (shown === null) { return { notBuilt: true }; }
   const point = await clickControl(page, '^Pause');
   if (point === null) { return { notBuilt: true }; }
   await sleep(wait.settleMs);

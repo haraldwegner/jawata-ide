@@ -302,6 +302,18 @@ function freshFixtures(javaCommand) {
   }
 }
 
+/**
+ * Saves every open editor with the palette command File: Save All (F1, the title, Enter), then waits for the save to land. The package-line
+ * fix the paste makes is an unsaved editor change until this runs (run 9e). Real input only; no posted call.
+ */
+async function saveAllEditors(page) {
+  await page.keyboard.press('F1');
+  await sleep(500);
+  await page.keyboard.type('File: Save All');
+  await page.keyboard.press('Enter');
+  await sleep(WAIT.settleMs + 1500);
+}
+
 /** Runs one palette command: F1, the title with its prefix, Enter. Real input only; no posted call. */
 async function runPalette(page, title) {
   await page.keyboard.press('F1');
@@ -329,6 +341,29 @@ async function openOutputChannel(page, name) {
   await page.keyboard.type(name);
   await page.keyboard.press('Enter');
   await sleep(WAIT.settleMs);
+}
+
+/**
+ * The text of the Output editor, all of it: its lines are virtualised, so only the lines in view are in the page text. The wheel moves the
+ * view to the top of the answer, then down in steps, and each slice of the same element is read. Answers the slices joined by a newline,
+ * or the empty text when no element of the Output editor holds sourcePaths or libraries.
+ */
+async function readOutputEditorText(page) {
+  const handle = await page.evaluateHandle(() => [...document.querySelectorAll('.view-lines')].find(el => /"sourcePaths"|"libraries"/.test(el.innerText ?? '')) ?? null);
+  const element = handle.asElement();
+  if (element === null) return '';
+  const box = await element.boundingBox();
+  if (box === null) return '';
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel({ deltaY: -100000 });
+  await sleep(WAIT.pollMs);
+  const slices = [await element.evaluate(el => el.innerText ?? '')];
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.wheel({ deltaY: 200 });
+    await sleep(WAIT.pollMs);
+    slices.push(await element.evaluate(el => el.innerText ?? ''));
+  }
+  return slices.join('\n');
 }
 
 /** The app's settings file of this run folder, read as text; used by the add-runtime reading. */
@@ -463,7 +498,7 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
     const folder = join(PROJECT, 'src', 'extra', 'java');
     // The answer is written some moments after the command: the Output panel text of the channel is polled until its reading is ok.
     const polled = await pollUntil({
-      read: async () => sourcePathReading({ logText: await page.evaluate(() => document.body.innerText), folder }),
+      read: async () => sourcePathReading({ logText: `${await page.evaluate(() => document.body.innerText)}\n${await readOutputEditorText(page)}`, folder }),
       accept: (line) => line.includes(': ok'),
       sleep,
       pollMs: WAIT.pollMs,
@@ -492,7 +527,13 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
     // The text is polled until it holds the package line, so a file listed before the fix of its package line is on disk is not read too early (run 9d).
     const after = await pollPastedText({
       listNew: async () => readdirSync(bFolder).filter(name => name.endsWith('.java') && !javaBefore.includes(name)),
-      readText: async (name) => readFileSync(join(bFolder, name), 'utf8'),
+      readText: async (name) => {
+        const path = join(bFolder, name);
+        const text = readFileSync(path, 'utf8');
+        if (text.includes('package demo.b;')) { return text; }
+        await saveAllEditors(page);
+        return readFileSync(path, 'utf8');
+      },
       targetPackage: 'demo.b',
       sleep,
       pollMs: WAIT.pollMs,
