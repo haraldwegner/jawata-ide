@@ -20,6 +20,25 @@ export function paletteReading({ typed, rows }) {
 }
 
 /**
+ * Waits for the palette to list a row that holds the typed text: reads the rows, and while none holds it sleeps pollMs and reads again until limitMs has passed.
+ *
+ * @param {object} input the page, the typed text, and the timing: sleep(ms), pollMs, limitMs, and now() (default Date.now)
+ * @returns {Promise<string|null>} null when a row holds the typed text, otherwise the message of the last reading
+ */
+export async function waitForPaletteRow({
+  page, typed, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  pollMs = 250, limitMs = 10000, now = Date.now,
+}) {
+  const start = now();
+  for (;;) {
+    const message = paletteReading({ typed, rows: await paletteRowsOf(page) });
+    if (message === null) return null;
+    if (now() - start >= limitMs) return message;
+    await sleep(pollMs);
+  }
+}
+
+/**
  * Reads the texts of the palette rows on the page.
  *
  * @param {object} page the page

@@ -33,13 +33,14 @@ import { makeRunFolders, removeRunFolders, stopApp, freePort, waitForDebugPort }
 import { appFailureBlock } from './window-reads.mjs';
 import { pressChord } from './java-commands-keys.mjs';
 import { serveGate, bridgeGate, startBridgeOf, serverFailureLines } from './java-commands-preflight.mjs';
-import { paletteReading, paletteRowsOf, clickRevealedNode } from './java-commands-window.mjs';
+import { waitForPaletteRow, clickRevealedNode } from './java-commands-window.mjs';
+import { pollUntil, bridgePidsOf } from './java-commands-wait.mjs';
 import { POPUP_ACCEPT_LABEL, closePopUp } from './java-commands-popup.mjs';
 import { fixturePom } from './java-commands-fixture.mjs';
 import { waitForExtension } from './java-commands-ready.mjs';
 import {
   toastReading, moduleInfoReading, pasteReading, snippetReading,
-  runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading,
+  runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading, waitForNewToast,
 } from './java-commands-reads.mjs';
 import { runDapChecks } from './java-commands-dap.mjs';
 import { parseOnly } from './java-commands-select.mjs';
@@ -68,7 +69,6 @@ const COMMAND_IDS = [
 // The twelve palette titles, in the order of the brief, each with its command short.
 const PALETTE = [
   ['update-project', 'Update Project Configuration'],
-  ['import-project', 'Import Java Projects into Workspace'],
   ['compile', 'Compile Workspace'],
   ['build', 'Rebuild Projects'],
   ['add-runtime', 'Add a Java Runtime'],
@@ -78,6 +78,8 @@ const PALETTE = [
   ['remove-source-path', 'Remove Folder from Java Source Path'],
   ['create-module-info', 'Create module-info.java'],
   ['paste', 'Paste Files and Fix Package'],
+  // Import last but one: the engine's load_project replaces the workspace's project, and clean-workspace restarts the server, which loads it again.
+  ['import-project', 'Import Java Projects into Workspace'],
   ['clean-workspace', 'Clean the Java Workspace'],
 ];
 
@@ -133,15 +135,12 @@ async function engineSymbolsOf({ javaCommand, engineJar, serve, query }) {
 }
 
 /**
- * The pids of the language bridge children of the app: processes whose parent is the app's pid and whose command line holds
- * --lsp and the engine jar path. Read through ps only; nothing is signalled.
+ * The pids of the language bridges under the app's process tree: descendants of the app's pid whose command line holds
+ * --lsp and the engine jar path. The bridge may be a grandchild, as when the plugin host starts it. Read through ps only; nothing is signalled.
  */
 function bridgePids(appPid, engineJar) {
   const listing = execFileSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8' });
-  return listing.split('\n')
-    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
-    .filter((m) => m !== null && Number(m[2]) === appPid && m[3].includes('--lsp') && m[3].includes(engineJar))
-    .map((m) => Number(m[1]));
+  return bridgePidsOf({ listing, rootPid: appPid, engineJar });
 }
 
 /**
@@ -308,8 +307,7 @@ async function runPalette(page, title) {
   await page.keyboard.press('F1');
   await sleep(500);
   await page.keyboard.type(`jawata Java: ${title}`);
-  await sleep(500);
-  const notListed = paletteReading({ typed: `jawata Java: ${title}`, rows: await paletteRowsOf(page) });
+  const notListed = await waitForPaletteRow({ page, typed: `jawata Java: ${title}`, sleep, pollMs: WAIT.pollMs, limitMs: WAIT.docMs });
   if (notListed !== null) {
     await page.keyboard.press('Escape');
     throw new Error(notListed);
@@ -382,35 +380,68 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
   if (short === 'clean-workspace') {
     const before = bridgePids(ctx.appPid, ctx.engineJar);
     await runPalette(page, title);
-    const after = bridgePids(ctx.appPid, ctx.engineJar);
-    return bridgeRestartReading({ short, before, after });
+    // The new bridge takes a moment after the command: the pids are polled until one is new.
+    const polled = await pollUntil({
+      read: async () => bridgePids(ctx.appPid, ctx.engineJar),
+      accept: (pids) => pids.some((pid) => !before.includes(pid)),
+      sleep,
+      pollMs: WAIT.pollMs,
+      limitMs: WAIT.docMs,
+    });
+    return bridgeRestartReading({ short, before, after: polled.value });
   }
   if (short === 'add-runtime') {
     const jdkHome = dirname(dirname(realpathSync(ctx.javaCommand)));
+    const name = runtimeNameOf(jdkHome);
     await runPalette(page, title);
     await openFolderInPopUp(page, jdkHome);
-    return runtimeReading({ settingsText: settingsTextOf(folders.home), name: runtimeNameOf(jdkHome), path: jdkHome });
+    // The entry is written after the pop-up closes: the settings text is polled until the runtime reading is ok.
+    const polled = await pollUntil({
+      read: async () => settingsTextOf(folders.home),
+      accept: (text) => {
+        try {
+          return runtimeReading({ settingsText: text, name, path: jdkHome }).includes(': ok');
+        } catch {
+          return false;
+        }
+      },
+      sleep,
+      pollMs: WAIT.pollMs,
+      limitMs: WAIT.docMs,
+    });
+    return runtimeReading({ settingsText: polled.value, name, path: jdkHome });
   }
   if (short === 'source-attach') {
     if (!makeExtraJars(ctx.javaCommand)) return `FAIL source-attach: no jar tool next to ${ctx.javaCommand}`;
+    const before = await page.evaluate(() => document.body.innerText);
     await runPalette(page, title);
     await openFolderInPopUp(page, join(EXTRA_LIBS, 'lib.jar'));
     await openFolderInPopUp(page, join(EXTRA_LIBS, 'lib-sources.jar'));
-    const toast = await page.evaluate(() => document.body.innerText);
+    const toast = await waitForNewToast({ read: () => page.evaluate(() => document.body.innerText), before, sleep, pollMs: WAIT.pollMs, limitMs: WAIT.docMs });
     return toastReading({ short, page: toast });
   }
   if (short === 'add-source-path' || short === 'remove-source-path') {
     const folder = join(PROJECT, 'src', 'extra', 'java');
     mkdirSync(folder, { recursive: true });
+    const before = await page.evaluate(() => document.body.innerText);
     await runPalette(page, title);
     await openFolderInPopUp(page, folder);
-    const toast = await page.evaluate(() => document.body.innerText);
+    const toast = await waitForNewToast({ read: () => page.evaluate(() => document.body.innerText), before, sleep, pollMs: WAIT.pollMs, limitMs: WAIT.docMs });
     return toastReading({ short, page: toast });
   }
   if (short === 'list-source-paths') {
     await runPalette(page, title);
-    const logText = readFileSync(join(SHOTS, `app-${basename(folders.home)}.log`), 'utf8');
-    return sourcePathReading({ logText, folder: join(PROJECT, 'src', 'extra', 'java') });
+    const folder = join(PROJECT, 'src', 'extra', 'java');
+    const logPath = join(SHOTS, `app-${basename(folders.home)}.log`);
+    // The answer is written some moments after the command: the log is polled until its reading is ok.
+    const polled = await pollUntil({
+      read: async () => sourcePathReading({ logText: existsSync(logPath) ? readFileSync(logPath, 'utf8') : '', folder }),
+      accept: (line) => line.includes(': ok'),
+      sleep,
+      pollMs: WAIT.pollMs,
+      limitMs: WAIT.docMs,
+    });
+    return polled.value;
   }
   if (short === 'create-module-info') {
     await runPalette(page, title);
@@ -465,9 +496,15 @@ async function snippetsCheck(page, folders) {
   await page.keyboard.press('Enter');
   await page.keyboard.type(String(prefix ?? ''));
   await pressChord(page, 'Control+Space');
-  await sleep(800);
-  const widget = await page.evaluate(() => document.querySelector('.suggest-widget')?.innerText ?? '');
-  const line = snippetReading({ snippets, typed: prefix, widgetTexts: [widget] });
+  // The widget first shows Loading...: it is polled until it holds its items.
+  const polled = await pollUntil({
+    read: () => page.evaluate(() => document.querySelector('.suggest-widget')?.innerText ?? ''),
+    accept: (text) => text !== '' && !text.includes('Loading...'),
+    sleep,
+    pollMs: WAIT.pollMs,
+    limitMs: WAIT.docMs,
+  });
+  const line = snippetReading({ snippets, typed: prefix, widgetTexts: [polled.value] });
   await reportLine(page, 'snippets', line);
   return !line.startsWith('FAIL');
 }
@@ -568,21 +605,13 @@ async function main() {
       await page.screenshot({ path });
       console.log(`PICTURE ${path}`);
     };
-    // The three settings run before the debugger part, so the debugger part stays last.
+    // The formatter and runtimes settings run before the debugger part; the annotation setting runs after it (see below).
     const settingsContext = { page, say, picture, sleep, wait: { settleMs: WAIT.settleMs, pollMs: WAIT.pollMs, docMs: WAIT.docMs }, projectFolder: PROJECT, javaCommand, shotsFolder: SHOTS, homeFolder: folders.home, scratchFolder: join(SHOTS, 'settings'), openFolder: (page, folder) => openFolderInPopUp(page, folder), pressChord };
     if (wanted('java-setting-formatter-profile')) {
       try {
         if (!(await runFormatterSetting(settingsContext))) failures += 1;
       } catch (error) {
         console.log(`READ java-setting-formatter-profile: FAIL ${String(error.message ?? error).slice(0, 160)}`);
-        failures += 1;
-      }
-    }
-    if (wanted('java-setting-annotation-processing')) {
-      try {
-        if (!(await runAnnotationSetting(settingsContext))) failures += 1;
-      } catch (error) {
-        console.log(`READ java-setting-annotation-processing: FAIL ${String(error.message ?? error).slice(0, 160)}`);
         failures += 1;
       }
     }
@@ -599,6 +628,15 @@ async function main() {
       failures += 1;
       console.log(`FAIL java-dap: ${String(error.message ?? error).slice(0, 160)}`);
     });
+    // The annotation setting runs after the debugger part: its import replaces the project the debugger launches from.
+    if (wanted('java-setting-annotation-processing')) {
+      try {
+        if (!(await runAnnotationSetting(settingsContext))) failures += 1;
+      } catch (error) {
+        console.log(`READ java-setting-annotation-processing: FAIL ${String(error.message ?? error).slice(0, 160)}`);
+        failures += 1;
+      }
+    }
   } catch (error) {
     console.log(`FAIL java-commands-check: ${String(error.message ?? error).slice(0, 160)}`);
     failures += 1;

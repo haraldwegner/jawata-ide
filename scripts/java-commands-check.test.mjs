@@ -110,10 +110,9 @@ test('the driver no longer names settingNotBuiltLine', () => {
   assert.doesNotMatch(SOURCE, /settingNotBuiltLine/);
 });
 
-test('the driver runs each setting guarded by its new name, in order, before runDapChecks', () => {
+test('the formatter and runtimes settings run in that order before runDapChecks, and the annotation setting runs after it', () => {
   const runs = [
     ['java-setting-formatter-profile', 'runFormatterSetting'],
-    ['java-setting-annotation-processing', 'runAnnotationSetting'],
     ['java-setting-runtimes', 'runRuntimesSetting'],
   ];
   let last = -1;
@@ -124,7 +123,76 @@ test('the driver runs each setting guarded by its new name, in order, before run
     assert.ok(call > last, `${fn} comes after the previous setting`);
     last = call;
   }
-  assert.ok(last < SOURCE.indexOf('runDapChecks({'), 'the three settings run before runDapChecks');
+  const dap = SOURCE.indexOf('runDapChecks({');
+  assert.ok(last < dap, 'the formatter and runtimes settings run before runDapChecks');
+  const annotationGuard = SOURCE.lastIndexOf("wanted('java-setting-annotation-processing')");
+  const annotation = SOURCE.indexOf('runAnnotationSetting(settingsContext)');
+  assert.ok(annotationGuard > dap && annotation > dap, 'the annotation setting runs after runDapChecks');
+});
+
+test('the driver imports waitForPaletteRow and calls it inside runPalette before Enter, and no longer reads the palette once', () => {
+  assert.match(SOURCE, /import \{[^}]*\bwaitForPaletteRow\b[^}]*\} from '\.\/java-commands-window\.mjs'/);
+  const body = SOURCE.slice(SOURCE.indexOf('async function runPalette('), SOURCE.indexOf('function settingsTextOf'));
+  const wait = body.indexOf('waitForPaletteRow(');
+  const enter = body.indexOf("'Enter'");
+  assert.ok(wait >= 0 && enter > wait, 'waitForPaletteRow runs before the Enter key');
+  assert.doesNotMatch(SOURCE, /paletteReading\(/);
+  assert.doesNotMatch(SOURCE, /paletteRowsOf\(/);
+});
+
+test('the driver imports pollUntil and bridgePidsOf and bridgePids reads through bridgePidsOf with rootPid appPid', () => {
+  assert.match(SOURCE, /import \{[^}]*\bpollUntil\b[^}]*\bbridgePidsOf\b[^}]*\} from '\.\/java-commands-wait\.mjs'/);
+  const body = SOURCE.slice(SOURCE.indexOf('function bridgePids('), SOURCE.indexOf('\n}\n', SOURCE.indexOf('function bridgePids(')));
+  assert.match(body, /bridgePidsOf\(\{[^}]*rootPid: appPid/s);
+  assert.doesNotMatch(SOURCE, /Number\(m\[2\]\) === appPid/);
+});
+
+test('the clean-workspace branch polls the pids between runPalette and bridgeRestartReading', () => {
+  const branch = SOURCE.slice(SOURCE.indexOf("short === 'clean-workspace'"), SOURCE.indexOf("short === 'add-runtime'"));
+  const run = branch.indexOf('runPalette(page, title)');
+  const poll = branch.indexOf('pollUntil(');
+  const reading = branch.indexOf('bridgeRestartReading({');
+  assert.ok(run >= 0 && run < poll && poll < reading, 'runPalette, then pollUntil, then bridgeRestartReading');
+});
+
+test('the add-runtime branch polls the settings before runtimeReading', () => {
+  const branch = SOURCE.slice(SOURCE.indexOf("short === 'add-runtime'"), SOURCE.indexOf("short === 'source-attach'"));
+  const poll = branch.indexOf('pollUntil(');
+  const reading = branch.indexOf('runtimeReading({');
+  assert.ok(poll >= 0 && poll < reading, 'pollUntil runs before runtimeReading');
+});
+
+test('source-attach and the source-path branches read the page before the palette and give waitForNewToast answer to toastReading', () => {
+  const branch = SOURCE.slice(SOURCE.indexOf("short === 'source-attach'"), SOURCE.indexOf("short === 'list-source-paths'"));
+  const before = branch.indexOf('const before = await page.evaluate');
+  const run = branch.indexOf('runPalette(page, title)');
+  assert.ok(before >= 0 && before < run, 'the page is captured before runPalette');
+  assert.match(branch, /waitForNewToast\(/);
+  assert.match(branch, /toastReading\(\{ short, page: toast \}\)/);
+  const wait = branch.indexOf('waitForNewToast(');
+  assert.ok(wait < branch.indexOf('toastReading({ short, page: toast })'), 'waitForNewToast runs before toastReading');
+});
+
+test('list-source-paths polls the log before sourcePathReading', () => {
+  const branch = SOURCE.slice(SOURCE.indexOf("short === 'list-source-paths'"), SOURCE.indexOf("short === 'create-module-info'"));
+  const poll = branch.indexOf('pollUntil(');
+  const reading = branch.indexOf('sourcePathReading({');
+  assert.ok(poll >= 0 && poll < reading, 'pollUntil runs before sourcePathReading');
+});
+
+test('snippetsCheck polls the widget until it holds text not Loading, and the single 800 ms read is gone', () => {
+  const check = SOURCE.slice(SOURCE.indexOf('async function snippetsCheck('), SOURCE.indexOf('Starts the built app'));
+  assert.match(check, /pollUntil\(/);
+  assert.match(check, /'Loading\.\.\.'/);
+  assert.doesNotMatch(SOURCE, /await sleep\(800\);/);
+});
+
+test('PALETTE puts import-project second to last, after paste and before clean-workspace', () => {
+  const block = SOURCE.slice(SOURCE.indexOf('const PALETTE = ['), SOURCE.indexOf('];', SOURCE.indexOf('const PALETTE = [')));
+  const entries = [...block.matchAll(/\['([a-z-]+)'/g)].map((m) => m[1]);
+  assert.equal(entries[entries.length - 2], 'import-project');
+  assert.equal(entries[entries.length - 3], 'paste');
+  assert.equal(entries[entries.length - 1], 'clean-workspace');
 });
 
 test('freshFixtures calls both prepare functions with a settings scratch folder under SHOTS', () => {

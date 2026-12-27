@@ -28,8 +28,7 @@ test('the source imports the four preflight helpers from the preflight module', 
 });
 
 test('the source imports the three window helpers from the window module', () => {
-  assert.match(source, /import\s*\{[^}]*\bpaletteReading\b[^}]*\}\s*from\s*'\.\/java-commands-window\.mjs'/);
-  assert.match(source, /import\s*\{[^}]*\bpaletteRowsOf\b[^}]*\}\s*from\s*'\.\/java-commands-window\.mjs'/);
+  assert.match(source, /import\s*\{[^}]*\bwaitForPaletteRow\b[^}]*\}\s*from\s*'\.\/java-commands-window\.mjs'/);
   assert.match(source, /import\s*\{[^}]*\bclickRevealedNode\b[^}]*\}\s*from\s*'\.\/java-commands-window\.mjs'/);
 });
 
@@ -61,12 +60,11 @@ test('main checks the serve file and the bridge, each answering return 2, before
   assert.ok(body.slice(iBridge, iFresh).includes('return 2'), 'the bridge gate answers return 2');
 });
 
-test('runPalette reads the palette with paletteReading and paletteRowsOf before it presses Enter', () => {
+test('runPalette waits for its row with waitForPaletteRow before it presses Enter', () => {
   const body = bodyOf('runPalette');
   const iEnter = body.indexOf("press('Enter')");
   assert.ok(iEnter >= 0, "runPalette presses Enter");
-  assert.ok(body.indexOf('paletteReading(') >= 0 && body.indexOf('paletteReading(') < iEnter);
-  assert.ok(body.indexOf('paletteRowsOf(') >= 0 && body.indexOf('paletteRowsOf(') < iEnter);
+  assert.ok(body.indexOf('waitForPaletteRow(') >= 0 && body.indexOf('waitForPaletteRow(') < iEnter);
 });
 
 test('clickExplorerNode uses clickRevealedNode and no longer reads the explorer rows itself', () => {

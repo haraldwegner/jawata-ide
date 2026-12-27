@@ -181,10 +181,53 @@ export function symbolsReading({ short, symbols, className, why }) {
   if (symbols === undefined) {
     return cmdLine({ short, ok: false, detail: 'no engine answer' });
   }
-  if (symbols.includes(className)) {
+  if (symbols.some(s => s === className || (s && s.name === className))) {
     return cmdLine({ short, ok: true, detail: `the engine lists ${className} (${why})` });
   }
-  return cmdLine({ short, ok: false, detail: `the engine's answer lists no ${className}: ${symbols.join(', ')}` });
+  const names = symbols.map(s => (typeof s === 'string' ? s : (s && s.name) || '?'));
+  return cmdLine({ short, ok: false, detail: `the engine's answer lists no ${className}: ${names.join(', ')}` });
+}
+
+const NEW_TOAST_PREFIX = 'jawata Java: ';
+
+/**
+ * The toast lines of the page after a command that start with the toast prefix and are not on the page before it:
+ * each line of before cancels one equal line of after, so a toast drawn earlier is not read again.
+ *
+ * @param {{ before: string, after: string }} input the page texts before and after the command
+ * @returns {string[]} the new toast lines, trimmed, in order
+ */
+export function newToastLines({ before, after }) {
+  const cancel = before.split('\n').map(line => line.trim());
+  const lines = [];
+  for (const raw of after.split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith(NEW_TOAST_PREFIX)) continue;
+    const at = cancel.indexOf(line);
+    if (at !== -1) {
+      cancel.splice(at, 1);
+      continue;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/**
+ * Waits for a new toast on the page: reads the page text, answers the new toast lines joined by a newline as soon as
+ * there are some, and otherwise sleeps pollMs and reads again until limitMs has passed; answers the empty string then.
+ *
+ * @param {{ read: () => Promise<string>, before: string, sleep: (ms: number) => Promise<void>, pollMs: number, limitMs: number, now?: () => number }} input
+ * @returns {Promise<string>} the new toast lines joined by a newline, or the empty string when none came in time
+ */
+export async function waitForNewToast({ read, before, sleep, pollMs, limitMs, now = Date.now }) {
+  const start = now();
+  for (;;) {
+    const found = newToastLines({ before, after: await read() });
+    if (found.length > 0) return found.join('\n');
+    if (now() - start >= limitMs) return '';
+    await sleep(pollMs);
+  }
 }
 
 /**
