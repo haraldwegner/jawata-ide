@@ -25,7 +25,7 @@ export function loopClassText() {
 }
 
 /**
- * The READ line of the profile's first row: ok with the row's name when that name contains `Loop.`; else FAIL with the frame text,
+ * The READ line of the profile's first row: ok with the row's name when that name contains `Loop.` or `Loop#` (the page writes a method as Loop#spin); else FAIL with the frame text,
  * collapsed on whitespace (also when there are no rows).
  *
  * @param {{ frameText: string, rowNames: string[], failedText: string }} options frameText: the text of the profile frame; rowNames: the method names of the rows, first row first
@@ -34,7 +34,7 @@ export function loopClassText() {
 export function profileRowsReading({ frameText, rowNames }) {
   const collapsed = frameText.replace(/\s+/g, ' ').trim();
   const first = rowNames[0];
-  if (first !== undefined && first.includes('Loop.')) return { ok: true, line: `READ profiler-hottest: ok ${first}` };
+  if (first !== undefined && (first.includes('Loop.') || first.includes('Loop#'))) return { ok: true, line: `READ profiler-hottest: ok ${first}` };
   return { ok: false, line: `READ profiler-hottest: FAIL ${collapsed}` };
 }
 

@@ -18,12 +18,12 @@
 //    codicon-debug-breakpoint for a breakpoint (debug-source-breakpoint.js lines 141, 130, 136); the hover hint codicon-debug-hint is not one.
 //  - the debug launch: F5 (Theia's Start Debugging, bound when no debug session runs) with the editor focused, and the launch.json the
 //    Java folder holds (launchConfigurationText) so Start Debugging finds a configuration; the paused frame is read as before.
-//  - the paused state: an element of class `theia-debug-top-stack-frame` or `debug-top-stack-frame-column` in the page.
+//  - the paused state: a threads-panel row (`.theia-debug-thread`) whose status reads `Paused on Breakpoint`, and the call-stack rows (`.theia-debug-stack-frame`), read by debugStopReading.
 import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine, launchConfigurationText, breakpointMarginReading, notRunBecauseLine } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine, launchConfigurationText, breakpointMarginReading, notRunBecauseLine, debugStopReading } from './java-real-reads.mjs';
 import { uxLaunchEnvironment, menuItemIn } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -380,21 +380,18 @@ async function main() {
       await page.mouse.click(target.x, target.y);
       await page.keyboard.press('F5');
       const pausedUntil = Date.now() + WAIT.pausedMs;
-      let stopped = false;
-      let frameText = '';
+      // The threads-panel rows (.theia-debug-thread, debug-thread.js line 200) and the call-stack rows (.theia-debug-stack-frame, debug-stack-frame.js line 125).
+      let reading = { stopped: false, frameText: '' };
       while (Date.now() < pausedUntil) {
-        const read = await page.evaluate(() => {
-          const frame = document.querySelector('.theia-debug-top-stack-frame, .debug-top-stack-frame-column');
-          return frame === null ? null : (frame.textContent || '').trim();
-        });
-        if (read !== null) {
-          stopped = true;
-          frameText = read;
-          break;
-        }
+        const rows = await page.evaluate(() => ({
+          threadTexts: [...document.querySelectorAll('.theia-debug-thread')].map((e) => e.textContent || ''),
+          frameTexts: [...document.querySelectorAll('.theia-debug-stack-frame')].map((e) => e.textContent || ''),
+        }));
+        reading = debugStopReading(rows);
+        if (reading.stopped) break;
         await sleep(WAIT.settleMs);
       }
-      return realDebugReading({ stopped, frameText });
+      return realDebugReading(reading);
     });
     await shot(page, 'debug');
     }

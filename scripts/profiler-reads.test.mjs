@@ -98,6 +98,20 @@ test('C5e g2: the driver does not print the could not run FAIL with console.log 
   assert.equal(DRIVER().includes('console.log(`FAIL profiler-check: could not run'), false);
 });
 
+// C5f profiler: the page writes a method of Loop as Loop#spin; the first row naming it reads ok with that name.
+test('C5f profiler: a first row named Loop#spin reads ok with the name in the line', () => {
+  const reading = reads.profileRowsReading({ frameText: 'Profile', rowNames: ['Loop#spin'], failedText: '' });
+  assert.equal(reading.ok, true);
+  assert.equal(reading.line, 'READ profiler-hottest: ok Loop#spin');
+});
+
+// C5f profiler: a first row naming no method of Loop still reads FAIL with the collapsed frame text.
+test('C5f profiler: a first row Other#run reads FAIL with the collapsed frame text', () => {
+  const reading = reads.profileRowsReading({ frameText: 'Other#run  12 samples', rowNames: ['Other#run'], failedText: '' });
+  assert.equal(reading.ok, false);
+  assert.equal(reading.line, 'READ profiler-hottest: FAIL Other#run 12 samples');
+});
+
 test('the driver never uses flock and passes no key to console.log', () => {
   const text = DRIVER();
   assert.equal(text.includes('flock'), false, 'the driver uses flock');

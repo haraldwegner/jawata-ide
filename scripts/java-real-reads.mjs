@@ -219,6 +219,18 @@ export function realColoursReading({ tokenColours }) {
  * @param {{ stopped: boolean, frameText: string }} options
  * @returns {string} the READ line
  */
+/**
+ * The stop of the debug launch from the panel rows: `stopped` is true when a thread row's text contains `paused on breakpoint` (ignoring case).
+ * `frameText` is the first call-stack row text holding `Hello`, else the first call-stack row text, else the empty text.
+ * @param {{threadTexts: string[], frameTexts: string[]}} input the text contents of the threads-panel rows and of the call-stack rows
+ * @returns {{stopped: boolean, frameText: string}} the stop and the frame text
+ */
+export function debugStopReading({ threadTexts, frameTexts }) {
+  const stopped = threadTexts.some((text) => text.toLowerCase().includes('paused on breakpoint'));
+  const hello = frameTexts.find((text) => text.includes('Hello'));
+  return { stopped, frameText: hello ?? frameTexts[0] ?? '' };
+}
+
 export function realDebugReading({ stopped, frameText }) {
   if (stopped !== true) return verdict('java-real-debug', `the debug launch is not stopped, the frame text is "${frameText.slice(0, 160)}"`);
   if (!/\bHello\b/.test(frameText)) return verdict('java-real-debug', `the paused frame does not name Hello: "${frameText.slice(0, 160)}"`);

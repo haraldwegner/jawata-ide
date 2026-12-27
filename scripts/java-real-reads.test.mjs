@@ -72,6 +72,47 @@ test('realDebugReading: a frame text that does not name Hello fails', () => {
   assert.match(realDebugReading({ stopped: true, frameText: 'Other.run(Other.java:9)' }), /^READ java-real-debug: FAIL /);
 });
 
+// C5f debug: a thread row with `Paused on Breakpoint` (Theia's theia-debug-thread status, debug-thread.js line 214) is a stop, and its frame row is the frame text.
+test('C5f debug: a thread PAUSED ON BREAKPOINT and a frame Hello.main Hello.java 3:1 give stopped true and that frame text', () => {
+  const r = reads.debugStopReading({ threadTexts: ['main PAUSED ON BREAKPOINT'], frameTexts: ['Hello.main Hello.java 3:1'] });
+  assert.equal(r.stopped, true);
+  assert.equal(r.frameText, 'Hello.main Hello.java 3:1');
+});
+
+test('C5f debug: a thread text mainPaused on Breakpoint, as textContent reads it, is a stop too', () => {
+  const r = reads.debugStopReading({ threadTexts: ['mainPaused on Breakpoint'], frameTexts: ['Hello.main Hello.java 3:1'] });
+  assert.equal(r.stopped, true);
+});
+
+test('C5f debug: a thread that is running is not a stop, whatever the frames are', () => {
+  const r = reads.debugStopReading({ threadTexts: ['main RUNNING'], frameTexts: ['Hello.main Hello.java 3:1'] });
+  assert.equal(r.stopped, false);
+});
+
+test('C5f debug: with no frame rows the frame text is the empty text', () => {
+  const r = reads.debugStopReading({ threadTexts: ['main PAUSED ON BREAKPOINT'], frameTexts: [] });
+  assert.equal(r.stopped, true);
+  assert.equal(r.frameText, '');
+});
+
+test('C5f debug: with no Hello frame the frame text is the first frame row', () => {
+  const r = reads.debugStopReading({ threadTexts: ['main PAUSED ON BREAKPOINT'], frameTexts: ['Other.run Other.java 9:1', 'Other.main Other.java 4:1'] });
+  assert.equal(r.frameText, 'Other.run Other.java 9:1');
+});
+
+test('C5f debug: the result of the paused Hello frame passed to realDebugReading reads ok', () => {
+  const r = reads.debugStopReading({ threadTexts: ['main PAUSED ON BREAKPOINT'], frameTexts: ['Hello.main Hello.java 3:1'] });
+  assert.equal(realDebugReading({ stopped: r.stopped, frameText: r.frameText }), 'READ java-real-debug: ok');
+});
+
+test('C5f debug: the driver names debugStopReading, .theia-debug-thread and .theia-debug-stack-frame, and no longer debug-top-stack-frame', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  for (const name of ['debugStopReading', '.theia-debug-thread', '.theia-debug-stack-frame']) {
+    assert.ok(source.includes(name), `the driver does not name ${name}`);
+  }
+  assert.equal(source.includes('debug-top-stack-frame'), false, 'the driver still names debug-top-stack-frame');
+});
+
 test('java-real-check.mjs names the readers, the launch helpers and the engine jar variable, and not the stand-in launcher', () => {
   const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
   for (const name of ['JAWATA_ENGINE_JAR', 'realServerReading', 'realNoJdtlsReading', 'realColoursReading', 'realDebugReading', 'stopApp', 'assertNoRealAgent', 'makeStandInPath']) {
