@@ -17,7 +17,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
-import { argsFromFixtures, callEnvelopeId, callMessage, callNamesToPost, callsToPost, compareExitCode, compareLine, dispatchComparison, missingDiagLine, noteExtraLine, recordSettings, screensArgKeysOf, serveReading, skippedLine } from './screens-record-reads.mjs';
+import { argsFromFixtures, callEnvelopeId, callMessage, callNamesToPost, callsToPost, compareExitCode, compareLine, dispatchComparison, missingDiagLine, noteExtraLine, recordSettings, screensArgKeysOf, postScript, serveReading, skippedLine } from './screens-record-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -237,10 +237,14 @@ async function main() {
         if (data && typeof data === 'object' && data.id !== undefined) window.__c5dLast[data.id] = data;
       });
     });
+    // The content frame is its own window.parent (pre/main.js lines 219-220), so the post is evaluated in its outer frame (parentFrame()).
+    const outer = frame.parentFrame();
+    if (outer === null) throw new Error('the Screens frame has no outer frame');
+    const send = new Function(`return ${postScript('outer')};`)();
     const dispatched = [];
     for (const [index, name] of names.entries()) {
       const args = argsFromFixtures(name, fixtureTexts, argKeys);
-      await frame.evaluate((message) => window.parent.postMessage(message, '*'), callMessage(callEnvelopeId(index), name, args));
+      await outer.evaluate(send, callMessage(callEnvelopeId(index), name, args));
       await awaitReply(frame, callEnvelopeId(index), WAIT.callMs);
       dispatched.push(name);
     }

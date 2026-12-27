@@ -59,6 +59,18 @@ export function pictureLine(path) {
 }
 
 /**
+ * The two lines of a failure that has a window to photograph: the PICTURE line of the screenshot, then the FAIL line of the check with its
+ * message. The picture line comes first so that every FAIL line has its picture in front of it.
+ *
+ * @param {string} message the text after `FAIL profiler-check: `
+ * @param {string} picturePath the screenshot's path
+ * @returns {string} the two lines joined by a newline
+ */
+export function failWithPicture(message, picturePath) {
+  return `${pictureLine(picturePath)}\nFAIL profiler-check: ${message}`;
+}
+
+/**
  * True when the profile frame's text says that no program runs under the jawata debugger (the text of profileHost.ts line 21).
  *
  * @param {string} frameText the text of the profile frame

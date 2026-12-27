@@ -161,44 +161,55 @@ test('notRunLine: names the point and says the file was not open', () => {
   assert.equal(reads.notRunLine('java-real-colours'), 'NOT RUN: java-real-colours (file not open)');
 });
 
-test('C5d f2: breakpointReading of Hello.java with line 3 is ok with the ok line', () => {
-  const r = reads.breakpointReading({ panelText: 'Hello.java 3' });
+// C5e g1: the margin of the editor line holds a breakpoint glyph when a class attribute has the whole token codicon-debug-breakpoint.
+test('C5e g1: breakpointMarginReading of a cgmr codicon codicon-debug-breakpoint glyph on line 3 is ok with the ok line', () => {
+  const r = reads.breakpointMarginReading({ marginClasses: ['cgmr codicon codicon-debug-breakpoint'], line: 3 });
   assert.equal(r.ok, true);
-  assert.equal(r.line, 'READ java-real-breakpoint: ok');
+  assert.equal(r.line, 'READ java-real-breakpoint: ok line 3');
 });
 
-test('C5d f2: breakpointReading of Hello.java alone is a FAIL without line 3', () => {
-  const r = reads.breakpointReading({ panelText: 'Hello.java' });
+test('C5e g1: the conditional and the log variants of the breakpoint glyph are also ok', () => {
+  assert.equal(reads.breakpointMarginReading({ marginClasses: ['cgmr codicon codicon-debug-breakpoint-conditional'], line: 3 }).ok, true);
+  assert.equal(reads.breakpointMarginReading({ marginClasses: ['cgmr codicon codicon-debug-breakpoint-log'], line: 3 }).ok, true);
+});
+
+test('C5e g1: the hover hint alone is not a breakpoint: FAIL, and the FAIL line names the hint class', () => {
+  const r = reads.breakpointMarginReading({ marginClasses: ['cgmr codicon codicon-debug-hint'], line: 3 });
   assert.equal(r.ok, false);
-  assert.ok(r.line.startsWith('READ java-real-breakpoint: FAIL'), r.line);
+  assert.ok(r.line.includes('codicon-debug-hint'), r.line);
 });
 
-test('C5d f2: breakpointReading of line 13 is a FAIL: 3 counts only as a whole word', () => {
-  const r = reads.breakpointReading({ panelText: 'Hello.java 13' });
+test('C5e g1: an empty margin is FAIL and its FAIL line says (none) for the classes', () => {
+  const r = reads.breakpointMarginReading({ marginClasses: [], line: 3 });
   assert.equal(r.ok, false);
+  assert.ok(r.line.endsWith('classes: (none)'), r.line);
 });
 
-test('C5d f2: breakpointReading of an empty text and of blanks says the panel text is empty', () => {
-  assert.equal(reads.breakpointReading({ panelText: '' }).line, 'READ java-real-breakpoint: FAIL the Breakpoints panel text is empty');
-  assert.equal(reads.breakpointReading({ panelText: '   ' }).line, 'READ java-real-breakpoint: FAIL the Breakpoints panel text is empty');
+test('C5e g1: the unsupported glyph alone is FAIL: its token is not the whole codicon-debug-breakpoint', () => {
+  assert.equal(reads.breakpointMarginReading({ marginClasses: ['cgmr codicon codicon-debug-breakpoint-unsupported'], line: 3 }).ok, false);
 });
 
-test('C5d f2: breakpointReading cuts a long text at 300 characters with whitespace collapsed', () => {
-  const r = reads.breakpointReading({ panelText: 'x  '.repeat(200) });
+test('C5e g1: a token that only contains the letters of codicon-debug-breakpoint is FAIL', () => {
+  assert.equal(reads.breakpointMarginReading({ marginClasses: ['codicon-debug-breakpoint-x-y-z-not-a-variant'], line: 3 }).ok, false);
+});
+
+test('C5e g1: the FAIL line is cut at 400 characters', () => {
+  const r = reads.breakpointMarginReading({ marginClasses: Array(40).fill('cgmr codicon codicon-debug-hint'), line: 3 });
   assert.equal(r.ok, false);
-  const cut = r.line.slice('READ java-real-breakpoint: FAIL '.length);
-  assert.equal(cut.length, 300);
-  assert.ok(!cut.includes('  '));
+  assert.equal(r.line.length, 400);
 });
 
 test('C5d f2: notRunBecauseLine gives the NOT RUN line with its reason', () => {
   assert.equal(reads.notRunBecauseLine('java-real-debug', 'no breakpoint'), 'NOT RUN: java-real-debug (no breakpoint)');
 });
 
-test('C5d f2: the driver names breakpointReading, notRunBecauseLine, java-real-breakpoint and WAIT breakpointMs', () => {
+test('C5e g1: the driver names breakpointMarginReading and F9, and no longer names Control+Shift+D or debug:breakpoints', () => {
   const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'java-real-check.mjs'), 'utf8');
-  for (const name of ['breakpointReading', 'notRunBecauseLine', 'java-real-breakpoint', 'breakpointMs']) {
+  for (const name of ['breakpointMarginReading', "'F9'"]) {
     assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+  for (const name of ['Control+Shift+D', 'debug:breakpoints']) {
+    assert.equal(text.includes(name), false, `the driver still names ${name}`);
   }
 });
 
@@ -215,12 +226,14 @@ test('C5d f2: the debug point no longer clicks the gutter', () => {
   assert.ok(!text.includes('page.mouse.click(gutter'), 'the gutter click is still in the driver');
 });
 
-test("C5d f2: the F5 press sits after breakpointReading and inside a branch that names no breakpoint", () => {
+test('C5e g1: the F9 press comes before the margin reading, the F5 press comes after it, and the text between names no breakpoint', () => {
   const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'java-real-check.mjs'), 'utf8');
-  const reading = text.indexOf('breakpointReading({');
+  const f9 = text.indexOf("press('F9')");
+  const reading = text.indexOf('breakpointMarginReading({');
   const f5 = text.indexOf("press('F5')");
-  assert.ok(reading >= 0 && f5 > reading, 'the F5 press does not follow the breakpointReading call');
-  assert.ok(text.slice(reading, f5).includes('no breakpoint'), 'the text between the reading and the F5 press names no no breakpoint branch');
+  assert.ok(f9 >= 0 && reading > f9, 'the margin reading does not follow the F9 press');
+  assert.ok(f5 > reading, 'the F5 press does not follow the margin reading');
+  assert.ok(text.slice(reading, f5).includes('no breakpoint'), 'the text between the margin reading and the F5 press names no breakpoint branch');
 });
 
 test('java-real-check.mjs opens Hello.java by openFileThroughPopUp and reads fileOpenReading before the colours point', () => {

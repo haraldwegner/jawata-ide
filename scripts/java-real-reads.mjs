@@ -67,17 +67,18 @@ export function notRunLine(name) {
 }
 
 /**
- * The reading of the Breakpoints panel text: ok when it names Hello.java and the line number 3 as a whole word (the `\b3\b` test), so
- * line 13 does not count. The ok line is `READ java-real-breakpoint: ok`. Else the FAIL line carries the panel text with its whitespace
- * collapsed to single spaces and cut at 300 characters; a blank text gives `the Breakpoints panel text is empty`.
- * @param {{panelText: string}} input the text of the Breakpoints panel
+ * The READ line of the debug point's margin reading. ok (`ok line <line>`) when some class attribute of a glyph element holds the whole token
+ * codicon-debug-breakpoint, codicon-debug-breakpoint-conditional or codicon-debug-breakpoint-log. Else FAIL, naming the line and the class
+ * attributes joined by ` | ` (`(none)` when there are none), cut at 400 characters.
+ * @param {{marginClasses: string[], line: number}} input the class attributes of the glyph elements in the margin of the editor line, and the line's 1-based number
  * @returns {{ok: boolean, line: string}} the verdict and its READ line
  */
-export function breakpointReading({ panelText }) {
-  const text = (panelText ?? '').replace(/\s+/g, ' ').trim();
-  if (text === '') return { ok: false, line: 'READ java-real-breakpoint: FAIL the Breakpoints panel text is empty' };
-  if (text.includes('Hello.java') && /\b3\b/.test(text)) return { ok: true, line: 'READ java-real-breakpoint: ok' };
-  return { ok: false, line: `READ java-real-breakpoint: FAIL ${text.slice(0, 300)}` };
+export function breakpointMarginReading({ marginClasses, line }) {
+  const breakpointTokens = ['codicon-debug-breakpoint', 'codicon-debug-breakpoint-conditional', 'codicon-debug-breakpoint-log'];
+  const holdsBreakpoint = marginClasses.some((classes) => classes.split(/\s+/).some((token) => breakpointTokens.includes(token)));
+  if (holdsBreakpoint) return { ok: true, line: `READ java-real-breakpoint: ok line ${line}` };
+  const shown = marginClasses.length === 0 ? '(none)' : marginClasses.join(' | ');
+  return { ok: false, line: `READ java-real-breakpoint: FAIL no breakpoint glyph in the margin of line ${line}; classes: ${shown}`.slice(0, 400) };
 }
 
 /**

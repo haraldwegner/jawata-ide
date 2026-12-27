@@ -67,6 +67,37 @@ test('the driver names F5, the palette title, the record button class and the ch
   }
 });
 
+// C5e g2: a FAIL line comes with its PICTURE line in front of it.
+test('C5e g2: failWithPicture gives the PICTURE line and then the FAIL line, joined by a newline', () => {
+  assert.equal(
+    reads.failWithPicture('could not run: x', '/tmp/28l-profiler-check/profiler-fail.png'),
+    'PICTURE /tmp/28l-profiler-check/profiler-fail.png\nFAIL profiler-check: could not run: x',
+  );
+});
+
+// C5e g2: the driver waits for the File menu item before the first Open File step, for at most menuMs 30000.
+test('C5e g2: the driver holds menuMs: 30000 and polls the menu bar for File inside main, before the first openFileThroughPopUp call', () => {
+  const text = DRIVER();
+  assert.ok(text.includes('menuMs: 30000'), 'menuMs: 30000');
+  const mainStart = text.indexOf('async function main()');
+  const poll = text.indexOf('WAIT.menuMs', mainStart);
+  const call = text.indexOf('await openFileThroughPopUp(', mainStart);
+  assert.ok(poll !== -1 && call !== -1 && poll < call, `poll at ${poll}, first call at ${call}`);
+  assert.ok(text.slice(poll, call).includes("'.lm-MenuBar-item'"), 'the poll reads .lm-MenuBar-item');
+});
+
+// C5e g2: the driver photographs a failure into the check's folder through failWithPicture.
+test('C5e g2: the driver names failWithPicture and profiler-fail.png', () => {
+  const text = DRIVER();
+  assert.ok(text.includes('failWithPicture'), 'failWithPicture');
+  assert.ok(text.includes('profiler-fail.png'), 'profiler-fail.png');
+});
+
+// C5e g2: the could-not-run FAIL is no longer printed with console.log directly.
+test('C5e g2: the driver does not print the could not run FAIL with console.log directly', () => {
+  assert.equal(DRIVER().includes('console.log(`FAIL profiler-check: could not run'), false);
+});
+
 test('the driver never uses flock and passes no key to console.log', () => {
   const text = DRIVER();
   assert.equal(text.includes('flock'), false, 'the driver uses flock');

@@ -338,3 +338,34 @@ test('C5d f1c: the worst-case row sum screensMs + loadMs + 55 x callMs + replayM
   assert.equal(worst, 288000);
   assert.ok(worst + value('startMs') + value('settleMs') < 300000, `worst ${worst}`);
 });
+
+test('C5e g3: the driver text no longer contains window.parent.postMessage (the content frame is its own parent, main.js lines 219-220)', () => {
+  assert.equal(DRIVER().includes('window.parent.postMessage'), false, 'the driver posts from the content frame');
+});
+
+test('C5e g3: the driver names parentFrame() and postScript, the outer frame it posts from', () => {
+  const text = DRIVER();
+  assert.ok(text.includes('parentFrame()'), 'parentFrame()');
+  assert.ok(text.includes('postScript'), 'postScript');
+});
+
+test('C5e g3: postScript outer posts with window.postMessage(message, \'*\') and names no window.parent', () => {
+  const text = reads.postScript('outer');
+  assert.ok(text.includes("window.postMessage(message, '*')"), text);
+  assert.equal(text.includes('window.parent'), false, text);
+});
+
+test('C5e g3: postScript main posts the target envelope with channel onmessage and target webviewId', () => {
+  const text = reads.postScript('main');
+  assert.ok(text.includes("channel: 'onmessage'"), text);
+  assert.ok(text.includes('target: webviewId'), text);
+});
+
+test('C5e g3: postScript of an unknown route throws', () => {
+  assert.equal(typeof reads.postScript, 'function', 'postScript is exported');
+  assert.throws(() => reads.postScript('other'));
+});
+
+test('C5e g3: guard, passes before the change: callMessage of theme with no args is the onmessage command with the call as data', () => {
+  assert.deepEqual(callMessage(1000000, 'theme', []), { command: 'onmessage', data: { type: 'call', id: 1000000, name: 'theme', args: [] } });
+});

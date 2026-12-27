@@ -151,6 +151,18 @@ export function callEnvelopeId(index) {
   return 1000000 + index;
 }
 
+/**
+ * The text of the function the driver evaluates to post one call envelope. Route 'outer': evaluated in the OUTER frame (the content frame's
+ * parentFrame()), it posts to that frame's own window, so the relaying host.js sees the content frame's origin; the content frame is
+ * sandboxed with allow-same-origin (pre/main.js line 543), so its origin is the outer's. Route 'main': evaluated in the main window with a
+ * webview id, it posts the { target, channel, data } envelope that the webview element with that id delivers. Any other route throws.
+ */
+export function postScript(route) {
+  if (route === 'outer') return "(message) => window.postMessage(message, '*')";
+  if (route === 'main') return "(message, webviewId) => window.postMessage({ target: webviewId, channel: 'onmessage', data: message.data }, '*')";
+  throw new Error(`no post route ${route}`);
+}
+
 /** The process exit code: 2 when the window did not run; 0 only when the compare line is the ok line; else 1. */
 export function compareExitCode({ ran, comparison, errorText }) {
   if (!ran) return 2;

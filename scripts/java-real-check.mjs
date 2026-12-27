@@ -14,7 +14,8 @@
 //  - the Hello.java open: File > Open File in the in-app Open pop-up, as java-check.mjs does, then the editor tab is awaited.
 //  - the editor colour spans: `.monaco-editor .view-line span` with the computed colour of each span; the token text is the span's text.
 //  - the breakpoint: F9 with the editor focused on the line that holds `System.out.println` (Theia's toggle, bound while the editor has text
-//    focus), read in the Breakpoints panel (DebugBreakpointsWidget, DOM id debug:breakpoints:<view model id>).
+//    focus), read in the editor margin: the glyph elements (class `cgmr codicon <class>`, glyphMargin.js line 359) on that line's row carry
+//    codicon-debug-breakpoint for a breakpoint (debug-source-breakpoint.js lines 141, 130, 136); the hover hint codicon-debug-hint is not one.
 //  - the debug launch: F5 (Theia's Start Debugging, bound when no debug session runs) with the editor focused, and the launch.json the
 //    Java folder holds (launchConfigurationText) so Start Debugging finds a configuration; the paused frame is read as before.
 //  - the paused state: an element of class `theia-debug-top-stack-frame` or `debug-top-stack-frame-column` in the page.
@@ -22,7 +23,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine, launchConfigurationText, breakpointReading, notRunBecauseLine } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine, launchConfigurationText, breakpointMarginReading, notRunBecauseLine } from './java-real-reads.mjs';
 import { uxLaunchEnvironment, menuItemIn } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -344,28 +345,35 @@ async function main() {
       const row = rows.find((r) => (r.textContent || '').includes('System.out.println'));
       if (!row) return null;
       const b = row.getBoundingClientRect();
-      return { x: b.x + 20, y: b.y + b.height / 2 };
+      return { x: b.x + 20, y: b.y + b.height / 2, line: rows.indexOf(row) + 1 };
     });
-    let panelText = '';
+    let marginReading = { ok: false, line: 'READ java-real-breakpoint: FAIL no editor line holds System.out.println' };
     if (target !== null) {
       await page.mouse.click(target.x, target.y);
       await page.keyboard.press('F9');
-      const widgetOpen = await page.evaluate(() => document.querySelector('[id^="debug:breakpoints"]') !== null);
-      if (!widgetOpen) await page.keyboard.press('Control+Shift+D');
-      const panelUntil = Date.now() + WAIT.breakpointMs;
-      while (Date.now() < panelUntil) {
-        panelText = await page.evaluate(() => {
-          const panel = document.querySelector('[id^="debug:breakpoints"]');
-          return panel === null ? '' : (panel.textContent || '');
-        });
-        if (panelText.includes('Hello.java')) break;
+      // The glyph elements (class `cgmr codicon <class>`, glyphMargin.js line 359) that sit on the editor line's row, polled until a breakpoint shows.
+      const marginUntil = Date.now() + WAIT.breakpointMs;
+      let marginClasses = [];
+      while (Date.now() < marginUntil) {
+        marginClasses = await page.evaluate((line) => {
+          const row = document.querySelectorAll('.monaco-editor .view-line')[line - 1];
+          if (!row) return [];
+          const top = row.getBoundingClientRect();
+          return [...document.querySelectorAll('.cgmr')]
+            .filter((g) => {
+              const b = g.getBoundingClientRect();
+              return b.y >= top.y - 2 && b.y < top.y + top.height;
+            })
+            .map((g) => g.getAttribute('class') || '');
+        }, target.line);
+        if (marginClasses.some((classes) => classes.includes('codicon-debug-breakpoint'))) break;
         await sleep(WAIT.settleMs);
       }
+      marginReading = breakpointMarginReading({ marginClasses, line: target.line });
     }
-    const reading = breakpointReading({ panelText: target === null ? '' : panelText });
     await shot(page, 'breakpoint');
-    results.push(reading.line);
-    if (!reading.ok) {
+    results.push(marginReading.line);
+    if (!marginReading.ok) {
       results.push(notRunBecauseLine('java-real-debug', 'no breakpoint'));
     } else {
     await point(results, 'java-real-debug', async () => {

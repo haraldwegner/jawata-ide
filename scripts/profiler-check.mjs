@@ -18,7 +18,7 @@ import { frameHolding } from './wizard-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
 import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 import { pageChoice } from './window-reads.mjs';
-import { loopClassText, profileRowsReading, notBuiltLine, pictureLine, noSessionReading } from './profiler-reads.mjs';
+import { loopClassText, profileRowsReading, notBuiltLine, pictureLine, noSessionReading, failWithPicture } from './profiler-reads.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
@@ -28,7 +28,7 @@ const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ENGINE_JAR = process.env.JAWATA_ENGINE_JAR || '';
 const SERVE_JSON = '/tmp/c4-live/serve.json';
 const PROFILE_TITLE = 'jawata Java: Profile the Running Program';
-const WAIT = { debugPortMs: 120000, settleMs: 500, dialogMs: 1500, docMs: 15000, profileMs: 60000, pollMs: 500 };
+const WAIT = { debugPortMs: 120000, settleMs: 500, dialogMs: 1500, docMs: 15000, profileMs: 60000, pollMs: 500, menuMs: 30000 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -190,6 +190,7 @@ async function main() {
   let code = 2;
   let browser = null;
   let ran = false;
+  let page = null;
   try {
     assertNoRealAgent(standIn, standIn);
     const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
@@ -208,10 +209,15 @@ async function main() {
     const pages = await browser.pages();
     const index = pageChoice(pages.map((p) => p.url()));
     if (index === -1) throw new Error('could not find the window');
-    const page = pages[index];
+    page = pages[index];
     ran = true;
     await page.setViewport({ width: 1600, height: 1000 });
     await page.waitForSelector('#theia-app-shell', { timeout: WAIT.debugPortMs });
+    // The menu bar must hold its File item before the Open File step reads it: poll for at most menuMs.
+    const menuUntil = Date.now() + WAIT.menuMs;
+    while (menuItemIn(await boxesOf(page, '.lm-MenuBar-item'), 'File') === null && Date.now() < menuUntil) {
+      await sleep(WAIT.pollMs);
+    }
 
     // Loop.java is opened, then F5 with the editor focused starts it under the debugger.
     await openFileThroughPopUp(page, join(folder, 'Loop.java'));
@@ -256,7 +262,19 @@ async function main() {
     console.log(reading.line);
     code = reading.ok ? 0 : 1;
   } catch (error) {
-    console.log(`FAIL profiler-check: could not run: ${error.message}`);
+    // A failure after the page exists is photographed first; a failed screenshot must not hide the FAIL line, so it then prints alone.
+    const message = `could not run: ${error.message}`;
+    const failShot = join(SHOTS, 'profiler-fail.png');
+    let photographed = false;
+    if (page !== null) {
+      try {
+        await page.screenshot({ path: failShot });
+        photographed = true;
+      } catch {
+        photographed = false;
+      }
+    }
+    console.log(photographed ? failWithPicture(message, failShot) : `FAIL profiler-check: ${message}`);
     code = ran ? 1 : 2;
   } finally {
     if (browser !== null) await browser.disconnect();
