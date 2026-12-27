@@ -45,6 +45,28 @@ export function serveReading(text) {
 }
 
 /**
+ * java-real-file-open: the editor tab labelled exactly fileName (trimmed, whole text) is among the main editor's tab labels. A label that only
+ * contains the name does not count. Otherwise the reading names the tab labels found, so the next run can see what opened instead.
+ *
+ * @param {{ tabLabels: string[], fileName: string }} options tabLabels: the trimmed tab labels of the main editor area; fileName: the file's name
+ * @returns {string} the READ line
+ */
+export function fileOpenReading({ tabLabels, fileName }) {
+  if (tabLabels.some((label) => label.trim() === fileName)) return verdict('java-real-file-open', null);
+  return verdict('java-real-file-open', `the editor tab "${fileName}" did not open, the editor tabs are ${JSON.stringify(tabLabels)}`);
+}
+
+/**
+ * The NOT RUN line of a point that is not taken because the file it needs is not open: it names the point and the reason.
+ *
+ * @param {string} name the point's name, such as java-real-colours
+ * @returns {string} the NOT RUN line
+ */
+export function notRunLine(name) {
+  return `NOT RUN: ${name} (file not open)`;
+}
+
+/**
  * The lines with every usable secret replaced by `<redacted>`: a secret that is not a string, or is empty, is ignored.
  * Used on the DIAG lines so a token never reaches the printed output.
  *

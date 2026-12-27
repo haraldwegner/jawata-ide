@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes } from './java-real-reads.mjs';
 
+import * as reads from './java-real-reads.mjs';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const JAR = '/tmp/28l-mcp-s6b/build/dist/target/dist/jawata.jar';
 const JAVA_LINE = `/usr/bin/java -jar ${JAR} --lsp`;
@@ -138,6 +140,49 @@ test('serveReading: an engineUrl that is not an address reads not ok, naming eng
   assert.equal(result.ok, false);
   assert.match(result.why, /engineUrl/);
   assert.doesNotMatch(result.why, /stand-in-token/);
+});
+
+test('fileOpenReading: a tab labelled Hello.java reads ok', () => {
+  assert.equal(reads.fileOpenReading({ tabLabels: ['Welcome', 'Hello.java'], fileName: 'Hello.java' }), 'READ java-real-file-open: ok');
+});
+
+test('fileOpenReading: only a Welcome tab reads FAIL and names the tab list', () => {
+  const line = reads.fileOpenReading({ tabLabels: ['Welcome'], fileName: 'Hello.java' });
+  assert.ok(line.startsWith('READ java-real-file-open: FAIL'), line);
+  assert.ok(line.includes('Welcome'), line);
+});
+
+test('fileOpenReading: a tab that only contains the file name does not count', () => {
+  const line = reads.fileOpenReading({ tabLabels: ['Hello.java.bak'], fileName: 'Hello.java' });
+  assert.ok(line.startsWith('READ java-real-file-open: FAIL'), line);
+});
+
+test('notRunLine: names the point and says the file was not open', () => {
+  assert.equal(reads.notRunLine('java-real-colours'), 'NOT RUN: java-real-colours (file not open)');
+});
+
+test('java-real-check.mjs opens Hello.java by openFileThroughPopUp and reads fileOpenReading before the colours point', () => {
+  const text = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(text.includes('openFileThroughPopUp('), 'the driver does not open Hello.java through the Open pop-up');
+  assert.ok(text.includes('fileOpenReading('), 'the driver does not read the file-open line');
+  assert.ok(text.indexOf('fileOpenReading(') < text.indexOf("point(results, 'java-real-colours'"), 'the file-open line comes after the colours point');
+});
+
+test('java-real-check.mjs no longer double-clicks the explorer row', () => {
+  const text = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(!text.includes("clickText(page, '.theia-TreeNode"), 'the explorer double-click is still in the driver');
+});
+
+test('java-real-check.mjs writes notRunLine for the colours and debug points', () => {
+  const text = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(text.includes("notRunLine('java-real-colours')"), 'the colours point has no NOT RUN line');
+  assert.ok(text.includes("notRunLine('java-real-debug')"), 'the debug point has no NOT RUN line');
+});
+
+test('java-real-check.mjs takes the file-open picture before the colours picture', () => {
+  const text = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(text.indexOf("shot(page, 'file-open')") !== -1, 'no file-open picture');
+  assert.ok(text.indexOf("shot(page, 'file-open')") < text.indexOf("shot(page, 'colours')"), 'the file-open picture is not before the colours picture');
 });
 
 test('serveReading: text that is not JSON reads not ok, saying it is not JSON', () => {

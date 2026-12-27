@@ -11,7 +11,7 @@
 //  - the engine command: `java -jar <JAWATA_ENGINE_JAR> --lsp`, with JAWATA_URL and JAWATA_KEY in the setting's env (Bridge.java lines 296-313
 //    take them from the environment); the values come from /tmp/c4-live/serve.json through serveReading.
 //  - the process line: `ps -eo args` lists the engine as a Java runtime line that names the jar path.
-//  - the Hello.java open: a double-click on the explorer row whose text is exactly `Hello.java` (as java-check.mjs opens by the explorer node).
+//  - the Hello.java open: File > Open File in the in-app Open pop-up, as java-check.mjs does, then the editor tab is awaited.
 //  - the editor colour spans: `.monaco-editor .view-line span` with the computed colour of each span; the token text is the span's text.
 //  - the breakpoint: a click at the glyph margin of the editor line that holds `System.out.println` (`.margin-view-overlays > div`).
 //  - the debug launch: the command palette (Ctrl+Shift+P), then the typed command `Debug: Start Debugging`, then Enter. If that command is
@@ -21,9 +21,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes } from './java-real-reads.mjs';
-import { uxLaunchEnvironment } from './ux-reads.mjs';
-import { commentsLaunchArguments } from './comments-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine } from './java-real-reads.mjs';
+import { uxLaunchEnvironment, menuItemIn } from './ux-reads.mjs';
+import { commentsLaunchArguments, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
 import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 import { appFailureBlock, pageChoice } from './window-reads.mjs';
@@ -38,7 +38,7 @@ const ENGINE_JAR = process.env.JAWATA_ENGINE_JAR || '';
 // The serve file of the studio's live-serve job: the resident engine's address and key (see the top comment).
 const SERVE_JSON = '/tmp/c4-live/serve.json';
 // preflightMs: how long the engine bridge pre-flight waits for its answer or its error text before it is killed.
-const WAIT = { debugPortMs: 120000, engineMs: 120000, settleMs: 500, openMs: 15000, pausedMs: 60000, preflightMs: 4000 };
+const WAIT = { debugPortMs: 120000, engineMs: 120000, settleMs: 500, openMs: 15000, pausedMs: 60000, preflightMs: 4000, docMs: 15000, dialogMs: 1500 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -94,17 +94,94 @@ async function shot(page, point) {
   }
 }
 
-// Clicks the first element whose own text is exactly `text`, with a double click when `twice` is set. Answers false when none is found.
-async function clickText(page, selector, text, twice = false) {
-  const box = await page.evaluate((sel, label) => {
-    const hit = [...document.querySelectorAll(sel)].find((e) => (e.textContent || '').trim() === label);
-    if (!hit) return null;
-    const b = hit.getBoundingClientRect();
-    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-  }, selector, text);
-  if (box === null) return false;
-  await page.mouse.click(box.x, box.y, { clickCount: twice ? 2 : 1 });
-  return true;
+/**
+ * The boxes of the elements matching a selector, with their trimmed text. Copied from java-check.mjs lines 82-83 (boxesOf); the
+ * menu items are read this way because the Lumino menu reacts to the mouse, not to a key.
+ */
+const boxesOf = (page, selector) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => {
+  const b = e.getBoundingClientRect();
+  return { text: (e.innerText || e.textContent || '').trim(), x: b.x, y: b.y, width: b.width, height: b.height };
+}), selector);
+
+/** A mouse click at the centre of a box. Copied from java-check.mjs line 84 (clickBox). */
+const clickBox = (page, box) => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+/**
+ * Opens a file through File > Open File in the in-app Open pop-up. Copied from java-check.mjs lines 86-141 (openFileThroughPopUp),
+ * the way java-check.mjs opens Hello.java; a step that does not finish throws an error naming it.
+ */
+async function openFileThroughPopUp(page, filePath) {
+  const waitStep = async (check, step) => {
+    const until = Date.now() + WAIT.docMs;
+    while (Date.now() < until) {
+      if (await check()) return;
+      await sleep(WAIT.settleMs);
+    }
+    throw new Error(`the Open File step did not finish: ${step}`);
+  };
+  const fileItem = menuItemIn(await boxesOf(page, '.lm-MenuBar-item'), 'File');
+  if (fileItem === null) throw new Error('the menu bar has no File item');
+  await clickBox(page, fileItem);
+  await sleep(WAIT.settleMs);
+  const openItem = menuItemIn(await boxesOf(page, '.lm-Menu-item'), 'Open File');
+  if (openItem === null) throw new Error('the File menu has no Open File item');
+  await clickBox(page, openItem);
+  await sleep(WAIT.dialogMs);
+  await waitStep(async () => {
+    const modals = await readDialogs(page);
+    const action = dialogAction(modals);
+    if (action === 'toggle') {
+      await page.click('.theia-LocationInputToggle');
+      await sleep(WAIT.settleMs);
+      return false;
+    }
+    if (action === 'type') {
+      await page.focus(pathFieldIn(modals));
+      return true;
+    }
+    return false;
+  }, 'the Open pop-up path field');
+  const dialogFolder = dialogPathParts(filePath).folder;
+  const dialogName = dialogPathParts(filePath).name;
+  await page.keyboard.down('Control');
+  await page.keyboard.press('a');
+  await page.keyboard.up('Control');
+  await page.keyboard.type(dialogFolder);
+  await sleep(WAIT.settleMs);
+  await page.keyboard.press('Enter');
+  await sleep(WAIT.dialogMs);
+  let row = null;
+  await waitStep(async () => {
+    row = treeRowIn(await readDialogRows(page), dialogName);
+    return row !== null;
+  }, 'the file row of Hello.java in the Open pop-up');
+  await page.mouse.click(row.x, row.y);
+  let accept = null;
+  await waitStep(async () => {
+    accept = acceptButtonIn(await readDialogButtons(page));
+    return accept !== null;
+  }, 'the Open button of the Open pop-up');
+  await page.mouse.click(accept.x, accept.y);
+  await waitStep(async () => dialogClosed(await readDialogs(page)), 'the Open pop-up to close');
+}
+
+/** The trimmed text of every tab label in the main editor area. Copied from java-check.mjs lines 143-146 (mainTabLabels). */
+async function mainTabLabels(page) {
+  return page.$$eval('#theia-main-content-panel .lm-TabBar-tabLabel', (els) => els.map((e) => e.textContent.trim()));
+}
+
+/**
+ * Polls the tab labels every 500 ms until the file name is among them or the timeout passes; answers the last list read. Copied from
+ * java-check.mjs lines 148-157 (waitForTabLabel).
+ */
+async function waitForTabLabel(page, fileName, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  let labels = await mainTabLabels(page);
+  while (!labels.includes(fileName) && Date.now() < until) {
+    await sleep(500);
+    labels = await mainTabLabels(page);
+  }
+  return labels;
 }
 
 /** The colour and text of every token span of the editor's first lines, as the page computes them. */
@@ -230,20 +307,32 @@ async function main() {
     const diagLines = list.split('\n').filter((l) => (ENGINE_JAR !== '' && l.includes(ENGINE_JAR)) || /(^|\s)--lsp(\s|$)/.test(l)).slice(0, 10);
     for (const line of redactedLines(diagLines, secrets)) console.log(`DIAG java-process: ${line}`);
 
-    // Hello.java is opened by a double-click on its explorer row (a guess, see the top comment).
-    await point(results, 'java-real-one-server', async () => {
-      const opening = await clickText(page, '.theia-TreeNode, .theia-tree-node', 'Hello.java', true);
-      await sleep(WAIT.openMs);
-      if (!opening) return 'READ java-real-one-server: FAIL the explorer row Hello.java was not found to open it';
-      return realServerReading({ processList: list, engineJar: ENGINE_JAR });
-    });
+    // Hello.java is opened through File > Open File, as java-check.mjs does, and its editor tab is awaited; a failure is kept as the line.
+    let fileOpenLine = '';
+    try {
+      await openFileThroughPopUp(page, join(opened, 'Hello.java'));
+      const tabLabels = await waitForTabLabel(page, 'Hello.java', WAIT.docMs);
+      fileOpenLine = fileOpenReading({ tabLabels, fileName: 'Hello.java' });
+    } catch (error) {
+      fileOpenLine = `READ java-real-file-open: FAIL could not read: ${error.message}`;
+    }
+    results.push(fileOpenLine);
+    await shot(page, 'file-open');
+    await point(results, 'java-real-one-server', async () => realServerReading({ processList: list, engineJar: ENGINE_JAR }));
     await shot(page, 'one-server');
     await point(results, 'java-real-no-jdtls', async () => realNoJdtlsReading({ processList: list }));
     await shot(page, 'no-jdtls');
-    await point(results, 'java-real-colours', async () => realColoursReading({ tokenColours: await tokenColours(page) }));
-    await shot(page, 'colours');
+    if (fileOpenLine === 'READ java-real-file-open: ok') {
+      await point(results, 'java-real-colours', async () => realColoursReading({ tokenColours: await tokenColours(page) }));
+      await shot(page, 'colours');
+    } else {
+      results.push(notRunLine('java-real-colours'));
+    }
 
     // The breakpoint is set in the gutter of the line that holds System.out.println, then the debug launch starts from the palette.
+    if (fileOpenLine !== 'READ java-real-file-open: ok') {
+      results.push(notRunLine('java-real-debug'));
+    } else {
     await point(results, 'java-real-debug', async () => {
       const gutter = await page.evaluate(() => {
         const rows = [...document.querySelectorAll('.monaco-editor .view-line')];
@@ -281,6 +370,7 @@ async function main() {
       return realDebugReading({ stopped, frameText });
     });
     await shot(page, 'debug');
+    }
   } catch (error) {
     results.push(`READ java-real-one-server: FAIL could not read: ${error.message}`);
   } finally {
