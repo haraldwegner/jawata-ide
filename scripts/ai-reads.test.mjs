@@ -1,10 +1,56 @@
 // Tests the pure readers of the AI window check (scripts/ai-reads.mjs) on samples: each reader has an ok sample and a FAIL sample.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { aiViewReading, aiSettingsReading, aiMenusReading, aiPaletteReading, chatReading, ownNamesFromManifest } from './ai-reads.mjs';
+import { aiViewReading, aiSettingsReading, aiMenusReading, aiPaletteReading, chatReading, chatSeatsSkillsReading, ownNamesFromManifest, standInAgentSource } from './ai-reads.mjs';
+
+// The two requests the chat sends in the recorded session R3.jsonl (lines 1 and 3), exactly as the file holds them.
+const R3_REQUESTS = [
+  '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"jawata-record-engine","version":"0.0.0"},"clientCapabilities":{}}}',
+  '{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/workspace","mcpServers":[],"_meta":{"jawata/folders":["/workspace"],"jawata/window":"window-1"}}}',
+];
+
+test('the stand-in agent source starts with #! and the given node path', () => {
+  assert.ok(standInAgentSource('/usr/bin/node-test').startsWith('#!/usr/bin/node-test\n'));
+});
+
+test('the stand-in agent source is at most 60 lines', () => {
+  assert.ok(standInAgentSource('/usr/bin/node-test').split('\n').length <= 60);
+});
+
+test('the stand-in agent source holds jawata/group, available_commands_update, seat and skill', () => {
+  const source = standInAgentSource('/usr/bin/node-test');
+  for (const text of ['jawata/group', 'available_commands_update', 'seat', 'skill']) {
+    assert.ok(source.includes(text), `the stand-in source lacks ${text}`);
+  }
+});
+
+test('a run of the stand-in answers the two requests and sends four commands, the groups seat, seat, skill, skill', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'ai-stand-in-'));
+  try {
+    const file = join(folder, 'stand-in.mjs');
+    writeFileSync(file, standInAgentSource(process.execPath));
+    const run = spawnSync(process.execPath, [file], { input: R3_REQUESTS.map((line) => `${line}\n`).join(''), encoding: 'utf8' });
+    assert.equal(run.status, 0);
+    const messages = run.stdout.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
+    const updates = messages.filter((m) => m.method === 'session/update' && m.params?.update?.sessionUpdate === 'available_commands_update');
+    assert.equal(updates.length, 1);
+    const commands = updates[0].params.update.availableCommands;
+    assert.equal(commands.length, 4);
+    assert.deepEqual(commands.map((c) => c._meta['jawata/group']), ['seat', 'seat', 'skill', 'skill']);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the driver ai-check.mjs writes the stand-in agent source', () => {
+  const driver = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'ai-check.mjs'), 'utf8');
+  assert.ok(driver.includes('standInAgentSource'), 'the driver does not name standInAgentSource');
+});
 
 // The real chat manifest, read as ai-check.mjs reads it; the names jawata's own chat contributes come from it.
 const here = dirname(fileURLToPath(import.meta.url));
@@ -187,8 +233,46 @@ test('ai-chat-jawata: a jawata chat tab with blank frame text fails with the emp
   );
 });
 
-test('ai-chat-jawata: a jawata chat tab with frame text Connect an agent reads ok', () => {
-  assert.equal(chatReading({ tabTitles: ['Explorer', 'jawata chat'], frameText: 'Connect an agent' }), 'READ ai-chat-jawata: ok');
+test('ai-chat-jawata: a jawata chat tab with frame text Seats Skills Utilities /seat-x reads ok', () => {
+  assert.equal(chatReading({ tabTitles: ['Explorer', 'jawata chat'], frameText: 'Seats Skills Utilities /seat-x' }), 'READ ai-chat-jawata: ok');
+});
+
+test('ai-chat-jawata: a jawata chat tab whose frame text names neither seats nor skills fails naming them', () => {
+  const bad = chatReading({ tabTitles: ['Explorer', 'jawata chat'], frameText: '0 agents working No agents are working.' });
+  assert.match(bad, /^READ ai-chat-jawata: FAIL the jawata chat frame text names neither seats nor skills, it reads 0 agents working/);
+});
+
+test('chat-seats-skills: an opened list holding the Seats and Skills headings reads ok', () => {
+  assert.equal(chatSeatsSkillsReading({ listText: 'Seats /a /b Skills /c' }), 'READ chat-seats-skills: ok');
+});
+
+test('chat-seats-skills: an opened list with only the Seats heading fails naming the heading found', () => {
+  const bad = chatSeatsSkillsReading({ listText: 'Seats /a /b' });
+  assert.match(bad, /^READ chat-seats-skills: FAIL /);
+  assert.match(bad, /Seats/);
+});
+
+test('chat-seats-skills: an opened list with only the Skills heading fails naming the heading found', () => {
+  const bad = chatSeatsSkillsReading({ listText: 'Skills /c' });
+  assert.match(bad, /^READ chat-seats-skills: FAIL /);
+  assert.match(bad, /Skills/);
+});
+
+test('chat-seats-skills: the sentence that the agent sent no commands fails naming that sentence', () => {
+  const sentence = 'The agent sent no commands for this session, so there is nothing to pick here.';
+  const bad = chatSeatsSkillsReading({ listText: sentence });
+  assert.match(bad, /^READ chat-seats-skills: FAIL /);
+  assert.ok(bad.includes(sentence), bad);
+});
+
+test('chat-seats-skills: an empty opened list fails', () => {
+  assert.match(chatSeatsSkillsReading({ listText: '' }), /^READ chat-seats-skills: FAIL /);
+});
+
+test('ai-check: the driver names chatSeatsSkillsReading and the list button title', () => {
+  const source = readFileSync(join(here, 'ai-check.mjs'), 'utf8');
+  assert.ok(source.includes('chatSeatsSkillsReading'), 'ai-check.mjs does not name chatSeatsSkillsReading');
+  assert.ok(source.includes('Lists the seats and skills you can start'), 'ai-check.mjs does not name the list button title');
 });
 
 test('ai-palette: the plain focus form of an explorer view of the manifest passes; plain forms Theia cannot make fail naming them', () => {

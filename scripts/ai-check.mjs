@@ -5,10 +5,10 @@
 // The jawata chat is a webview: its tab is found among the side-bar tabs (.lm-TabBar-tab), clicked, and its text read from the page's frames.
 // That tab and frame reading is inferred too, and the DIAG lines print what it found for the next run.
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { aiViewReading, aiSettingsReading, aiMenusReading, aiPaletteReading, chatReading, ownNamesFromManifest } from './ai-reads.mjs';
+import { aiViewReading, aiSettingsReading, aiMenusReading, aiPaletteReading, chatReading, chatSeatsSkillsReading, ownNamesFromManifest, standInAgentSource } from './ai-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -75,7 +75,15 @@ async function main() {
     // The app environment: HOME at the run's home, PATH at one stand-in folder; a real agent program on it is refused.
     const standIn = makeStandInPath(folders.home);
     assertNoRealAgent(standIn, standIn);
-    const env = uxLaunchEnvironment(process.env, { home: folders.home, standIn });
+    // The chat's agent: the stand-in agent program, written into the run's own HOME, and named by the jawataChat.agent setting of the
+    // run's settings file (THEIA_CONFIG_DIR), the key the chat reads (plugins/jawata-chat/extension/package.json line 342).
+    const agentPath = join(folders.home, 'bin', 'stand-in-agent.mjs');
+    mkdirSync(join(folders.home, 'bin'), { recursive: true });
+    writeFileSync(agentPath, standInAgentSource(process.execPath), { mode: 0o755 });
+    const configDir = join(folders.home, '.theia');
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ 'jawataChat.agent': { command: agentPath, args: [] } }));
+    const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
 
     logFd = openSync(APP_LOG, 'w');
     child = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, null), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
@@ -178,6 +186,10 @@ async function main() {
 
     // ai-chat-jawata: the side-bar tab titles, then the jawata chat tab is clicked, and the chat is read from the text of the frames of the page:
     // the chat is a webview in nested frames, and a frame whose evaluate throws is skipped (inferred selectors).
+    // The chat view's `/` list: its tool button is clicked in the chat frame, and the list text is read one second later.
+    const LIST_BUTTON_TITLE = 'Lists the seats and skills you can start. Typing / does the same.';
+    let listButton = false;
+    let listText = '';
     let tabTitles = [];
     let frameText = '';
     await point(results, 'ai-chat-jawata', async () => {
@@ -188,6 +200,22 @@ async function main() {
         await page.evaluate((i) => { [...document.querySelectorAll('.lm-TabBar-tab')][i]?.click(); }, index);
         await sleep(WAIT.settleMs + 1500);
       }
+      // The `/` list opens through the tool button of the chat frame; a frame that cannot be evaluated is skipped.
+      for (const frame of page.frames()) {
+        if (frame === page.mainFrame()) continue;
+        try {
+          listButton = await frame.evaluate((title) => {
+            const button = [...document.querySelectorAll('.tool-btn')].find((e) => e.getAttribute('title') === title);
+            if (!button) return false;
+            button.click();
+            return true;
+          }, LIST_BUTTON_TITLE);
+        } catch {
+          // a frame that cannot be evaluated is skipped
+        }
+        if (listButton) break;
+      }
+      await sleep(1000);
       const texts = [];
       for (const frame of page.frames()) {
         if (frame === page.mainFrame()) continue;
@@ -198,11 +226,19 @@ async function main() {
         }
       }
       frameText = texts.join('\n');
+      listText = frameText;
       return chatReading({ tabTitles, frameText });
+    });
+
+    // The list's headings: a missing tool button is a FAIL line naming the button, not a stop.
+    await point(results, 'chat-seats-skills', async () => {
+      if (!listButton) return `READ chat-seats-skills: FAIL the tool button "${LIST_BUTTON_TITLE}" was not found in the chat frame`;
+      return chatSeatsSkillsReading({ listText });
     });
 
     // DIAG lines: what the tabs and the chat frames showed, for the next run to settle the selectors. They never carry `: FAIL `.
     console.log(`DIAG chat-tabs: ${JSON.stringify(tabTitles)}`);
+    console.log(`DIAG chat-list: ${listText.slice(0, 300)}`);
     console.log(`DIAG chat-frame-text: ${frameText.slice(0, 200).replace(/\n/g, ' ')}`);
     try {
       await page.screenshot({ path: join(SHOTS, 'ai-check.png') });

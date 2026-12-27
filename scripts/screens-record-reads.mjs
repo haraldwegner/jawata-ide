@@ -42,15 +42,10 @@ export function recordLine(summary) {
   return 'READ screens-record: FAIL the answers file holds no calls';
 }
 
-// The process exit code: 2 when the window did not run; with an expected count, 0 only when the calls equal it and it is above 0; without one, 0 when calls were recorded, else 1.
-export function recordExitCode({ ran, calls, expected }) {
-  if (!ran) return 2;
-  if (typeof expected === 'number') return calls === expected && expected > 0 ? 0 : 1;
-  return calls > 0 ? 0 : 1;
+// The app settings that make the studio the serveStudio.mjs stand-in, as screens-check.mjs's screensSettings shapes them.
+export function recordSettings(nodePath, serveStudioPath, servePath, handoffDir) {
+  return { jawataChat: { studio: { command: nodePath, args: [serveStudioPath, handoffDir, servePath], handoffDir }, screens: true } };
 }
-
-// The calls the replay records that the manager adds on its own; the studio answers do not hold them.
-export const MANAGER_ONLY_CALLS = ['resolutionStatus', 'engineVersions'];
 
 // The parsed JSON object of a text, or null when the text is not a JSON object (an array, a scalar, null or not JSON).
 function parsedObject(text) {
@@ -63,67 +58,56 @@ function parsedObject(text) {
   return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
 }
 
-/**
- * The count of calls the replay records when the studio answers are the expected base: the studio's keys, plus each
- * MANAGER_ONLY_CALLS name the recorded object holds and the studio object does not. 0 when the studio text is not a JSON
- * object, whatever the recorded text is; a recorded text that is not a JSON object adds nothing.
- */
-export function expectedRecordedCalls(studioText, recordedText) {
-  const studio = parsedObject(studioText);
-  if (studio === null) return 0;
-  const recorded = parsedObject(recordedText) ?? {};
-  const studioKeys = Object.keys(studio);
-  const extra = MANAGER_ONLY_CALLS.filter((name) => Object.keys(recorded).includes(name) && !studioKeys.includes(name)).length;
-  return studioKeys.length + extra;
+/** The keys of the JSON object in the studio answers text, in file order; [] for anything that is not a JSON object. */
+export function callNamesOf(studioText) {
+  const object = parsedObject(studioText);
+  return object === null ? [] : Object.keys(object);
 }
 
 /**
- * The most calls a replay can record for the studio answers: the studio's keys, plus each MANAGER_ONLY_CALLS name the
- * studio object lacks. 0 when the studio text is not a JSON object, so the driver's refusal of an empty studio stays.
+ * The comparison of the names the driver dispatched with the names the recorder wrote. dispatched: the trimmed non-empty lines
+ * of dispatchedText in order. recorded: the sorted keys of the answers object ([] when answersText is not a JSON object).
+ * missing: the sorted dispatched names not recorded. extra: the sorted recorded names not dispatched.
  */
-export function maxExpectedCalls(studioText) {
-  const studio = parsedObject(studioText);
-  if (studio === null) return 0;
-  const studioKeys = Object.keys(studio);
-  return studioKeys.length + MANAGER_ONLY_CALLS.filter((name) => !studioKeys.includes(name)).length;
+export function dispatchComparison(dispatchedText, answersText) {
+  const dispatched = dispatchedText.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+  const recorded = callNamesOf(answersText).sort();
+  const missing = dispatched.filter((name) => !recorded.includes(name)).sort();
+  const extra = recorded.filter((name) => !dispatched.includes(name));
+  return { dispatched, recorded, missing, extra };
 }
 
-// The count of calls the studio answers hold: the keys of a JSON object, 0 for anything else.
-export function expectedCalls(studioText) {
-  let parsed;
-  try {
-    parsed = JSON.parse(studioText);
-  } catch {
-    return 0;
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return 0;
-  return Object.keys(parsed).length;
-}
-
-// The environment entries of the replay, the plugins folder handed to the app as THEIA_PLUGINS.
-export function replayEnvironment({ out, module, studio, fixtures, pluginsFolder }) {
-  return {
-    JAWATA_SCREENS_REPLAY_OUT: out,
-    JAWATA_SCREENS_REPLAY_MODULE: module,
-    JAWATA_SCREENS_REPLAY_STUDIO: studio,
-    JAWATA_SCREENS_REPLAY_FIXTURES: fixtures,
-    THEIA_PLUGINS: `local-dir:${pluginsFolder}`,
-  };
-}
-
-// The palette text of the replay command.
-export const REPLAY_COMMAND_QUERY = 'Jawata Replay: Run';
-
-// The READ line of a replay: the error text first, then ok only when the calls equal a positive expected count.
-export function replayLine(summary, expected, errorText) {
+/**
+ * The READ line of a dispatch comparison: the error text first; then the no-call line when nothing was dispatched; then the
+ * missing and extra names, each part after a `;`; else the ok line with the counts.
+ */
+export function compareLine(comparison, errorText) {
   if (errorText) return `READ screens-record: FAIL the replay failed: ${errorText}`;
-  if (summary.calls === expected && expected > 0) {
-    return `READ screens-record: ok ${summary.calls} calls recorded (${summary.failedNames.length} failed), ${expected} expected`;
-  }
-  return `READ screens-record: FAIL ${summary.calls} calls recorded, ${expected} expected`;
+  if (comparison.dispatched.length === 0) return 'READ screens-record: FAIL no call was dispatched';
+  const parts = [];
+  if (comparison.missing.length > 0) parts.push(` missing ${comparison.missing.join(', ')}`);
+  if (comparison.extra.length > 0) parts.push(` extra ${comparison.extra.join(', ')}`);
+  if (parts.length > 0) return `READ screens-record: FAIL${parts.join(';')}`;
+  return `READ screens-record: ok ${comparison.recorded.length} calls recorded, ${comparison.dispatched.length} dispatched`;
 }
 
-// The app settings that make the studio the serveStudio.mjs stand-in, as screens-check.mjs's screensSettings shapes them.
-export function recordSettings(nodePath, serveStudioPath, servePath, handoffDir) {
-  return { jawataChat: { studio: { command: nodePath, args: [serveStudioPath, handoffDir, servePath], handoffDir }, screens: true } };
+/**
+ * The message of one call as the webview's preload sends it into its parent frame: the host's listener (webview.js:520, :528) takes
+ * `{ target, channel, data }`, adds nothing, and hands `data` on when `channel` is `onmessage` (webview.js:60). This returns the
+ * channel and the data; the driver adds `target`, the id of the webview (webview.js:188). `data` is the call the page's bridge reads
+ * (screensBridge.ts:28-37, :100-110): `{ type: 'call', id, name, args }`.
+ */
+export function callMessage(id, name, args) {
+  return { channel: 'onmessage', data: { type: 'call', id, name, args } };
+}
+
+/** The id of the call at position `index` in the studio's list: 1000000 plus the index, so no id collides with the page's own, which count from 1 (packages/vscode/src/webview/screens.ts, `let nextId = 1`). */
+export function callEnvelopeId(index) {
+  return 1000000 + index;
+}
+
+/** The process exit code: 2 when the window did not run; 0 only when the compare line is the ok line; else 1. */
+export function compareExitCode({ ran, comparison, errorText }) {
+  if (!ran) return 2;
+  return compareLine(comparison, errorText).startsWith('READ screens-record: ok') ? 0 : 1;
 }

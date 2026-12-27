@@ -1,13 +1,8 @@
 // Tests the pure readers of the screens recorder (screens-record-reads.mjs) and the text of its driver (screens-record-check.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-import { serveReading, recordedReading, recordLine, recordExitCode, recordSettings, expectedCalls, replayEnvironment, replayLine, REPLAY_COMMAND_QUERY, expectedRecordedCalls, maxExpectedCalls, MANAGER_ONLY_CALLS } from './screens-record-reads.mjs';
-
-const PLUGIN = fileURLToPath(new URL('./replay-plugin/', import.meta.url));
-const ROOT_PACKAGE = fileURLToPath(new URL('../package.json', import.meta.url));
+import { readFileSync } from 'node:fs';
+import { serveReading, recordedReading, recordLine, recordSettings, callNamesOf, dispatchComparison, compareLine, compareExitCode, callMessage, callEnvelopeId } from './screens-record-reads.mjs';
 
 const COMPLETE = JSON.stringify({
   engineUrl: 'http://127.0.0.1:1111', engineToken: 'tok', doorUrl: 'http://127.0.0.1:2222', doorKey: 'key', workspace: '/w', pids: [1, 2],
@@ -52,187 +47,130 @@ test('recordLine of zero calls is the FAIL line naming the empty answers file', 
   assert.equal(recordLine({ calls: 0, okCalls: 0, failedNames: [] }), 'READ screens-record: FAIL the answers file holds no calls');
 });
 
-test('recordExitCode gives 2 when the window did not run, even with five calls; 0 when it ran with one call; 1 when it ran with none', () => {
-  assert.equal(recordExitCode({ ran: false, calls: 5 }), 2);
-  assert.equal(recordExitCode({ ran: true, calls: 1 }), 0);
-  assert.equal(recordExitCode({ ran: true, calls: 0 }), 1);
-});
-
 test('recordSettings gives the exact settings object for the sample arguments', () => {
   assert.deepEqual(recordSettings('/n', '/s.mjs', '/serve.json', '/h'), {
     jawataChat: { studio: { command: '/n', args: ['/s.mjs', '/h', '/serve.json'], handoffDir: '/h' }, screens: true },
   });
 });
 
-test('the driver screens-record-check.mjs names JAWATA_SCREENS_RECORD, recordSettings, recordExitCode and stopApp, and never names engineToken', () => {
-  const text = readFileSync(new URL('./screens-record-check.mjs', import.meta.url), 'utf8');
-  for (const name of ['JAWATA_SCREENS_RECORD', 'recordSettings(', 'recordExitCode(', 'stopApp(']) {
+// The driver's text.
+const DRIVER = () => readFileSync(new URL('./screens-record-check.mjs', import.meta.url), 'utf8');
+const MODULE = () => readFileSync(new URL('./screens-record-reads.mjs', import.meta.url), 'utf8');
+
+test('the driver names JAWATA_SCREENS_RECORD, recordSettings(, callNamesOf(, dispatchComparison(, compareLine(, compareExitCode(, stopApp( and dispatched.txt, and never names engineToken', () => {
+  const text = DRIVER();
+  for (const name of ['JAWATA_SCREENS_RECORD', 'recordSettings(', 'callNamesOf(', 'dispatchComparison(', 'compareLine(', 'compareExitCode(', 'stopApp(', 'dispatched.txt']) {
     assert.ok(text.includes(name), `the driver names ${name}`);
   }
   assert.equal(text.includes('engineToken'), false, 'the driver never names engineToken');
 });
 
-// Instruction 1: the scratch replay plugin under scripts/replay-plugin (CommonJS, loaded here without the vscode module).
-const plugin = () => createRequire(import.meta.url)(`${PLUGIN}extension.js`);
-
-test('replayRequest answers null for an empty environment and for an empty OUT', () => {
-  assert.equal(plugin().replayRequest({}), null);
-  assert.equal(plugin().replayRequest({ JAWATA_SCREENS_REPLAY_OUT: '' }), null);
-});
-
-test('replayRequest with all four variables set answers out, module, studio and fixtures as given', () => {
-  const env = {
-    JAWATA_SCREENS_REPLAY_OUT: '/o.json', JAWATA_SCREENS_REPLAY_MODULE: '/m.js', JAWATA_SCREENS_REPLAY_STUDIO: '/s.json', JAWATA_SCREENS_REPLAY_FIXTURES: '/f',
-  };
-  assert.deepEqual(plugin().replayRequest(env), { out: '/o.json', module: '/m.js', studio: '/s.json', fixtures: '/f' });
-});
-
-test('replayRequest with only OUT set still answers an object, the other three as empty strings', () => {
-  assert.deepEqual(plugin().replayRequest({ JAWATA_SCREENS_REPLAY_OUT: '/o.json' }), { out: '/o.json', module: '', studio: '', fixtures: '' });
-});
-
-test('the plugin package.json has main ./extension.js, activationEvents ["*"] and the command jawataReplay.run', () => {
-  const manifest = JSON.parse(readFileSync(`${PLUGIN}package.json`, 'utf8'));
-  assert.equal(manifest.main, './extension.js');
-  assert.deepEqual(manifest.activationEvents, ['*']);
-  assert.ok(manifest.contributes.commands.some((c) => c.command === 'jawataReplay.run'), 'the command jawataReplay.run');
-});
-
-test('the plugin folder holds exactly package.json and extension.js under scripts/', () => {
-  assert.deepEqual(readdirSync(PLUGIN).sort(), ['extension.js', 'package.json']);
-  assert.ok(PLUGIN.includes('/scripts/replay-plugin/'), PLUGIN);
-});
-
-test('the root package.json does not name replay-plugin', () => {
-  assert.equal(readFileSync(ROOT_PACKAGE, 'utf8').includes('replay-plugin'), false);
-});
-
-// Instruction 2: the pure replay readers.
-test('expectedCalls counts the keys of a studio answers object and is 0 for an array, for text that is not JSON, and for the empty string', () => {
-  assert.equal(expectedCalls(JSON.stringify({ a: 1, b: 2, c: 3 })), 3);
-  assert.equal(expectedCalls('[]'), 0);
-  assert.equal(expectedCalls('not json'), 0);
-  assert.equal(expectedCalls(''), 0);
-});
-
-test('replayEnvironment answers exactly the five replay entries, THEIA_PLUGINS naming the plugins folder', () => {
-  assert.deepEqual(replayEnvironment({ out: 'o', module: 'm', studio: 's', fixtures: 'f', pluginsFolder: '/p' }), {
-    JAWATA_SCREENS_REPLAY_OUT: 'o', JAWATA_SCREENS_REPLAY_MODULE: 'm', JAWATA_SCREENS_REPLAY_STUDIO: 's', JAWATA_SCREENS_REPLAY_FIXTURES: 'f', THEIA_PLUGINS: 'local-dir:/p',
-  });
-});
-
-test('replayLine with 55 recorded, 55 expected and no error is the ok line ending 55 expected', () => {
-  const line = replayLine({ calls: 55, okCalls: 55, failedNames: [] }, 55, '');
-  assert.ok(line.startsWith('READ screens-record: ok 55 calls recorded'), line);
-  assert.ok(line.endsWith('55 expected'), line);
-});
-
-test('replayLine with 12 recorded and 55 expected is the FAIL line with both counts', () => {
-  assert.equal(replayLine({ calls: 12, okCalls: 12, failedNames: [] }, 55, ''), 'READ screens-record: FAIL 12 calls recorded, 55 expected');
-});
-
-test('replayLine with 0 expected never answers ok', () => {
-  assert.ok(replayLine({ calls: 0, okCalls: 0, failedNames: [] }, 0, '').startsWith('READ screens-record: FAIL'));
-});
-
-test('replayLine with an error text answers the FAIL line naming the replay and the text, whatever the counts', () => {
-  assert.equal(replayLine({ calls: 55, okCalls: 55, failedNames: [] }, 55, 'boom'), 'READ screens-record: FAIL the replay failed: boom');
-});
-
-test('recordExitCode with expected: ran false is 2; 55 of 55 is 0; 12 of 55 is 1; without expected, 3 calls is 0 and 0 calls is 1', () => {
-  assert.equal(recordExitCode({ ran: false, calls: 55, expected: 55 }), 2);
-  assert.equal(recordExitCode({ ran: true, calls: 55, expected: 55 }), 0);
-  assert.equal(recordExitCode({ ran: true, calls: 12, expected: 55 }), 1);
-  assert.equal(recordExitCode({ ran: true, calls: 3, expected: undefined }), 0);
-  assert.equal(recordExitCode({ ran: true, calls: 0, expected: undefined }), 1);
-});
-
-test('REPLAY_COMMAND_QUERY is the palette text of the replay command', () => {
-  assert.equal(REPLAY_COMMAND_QUERY, 'Jawata Replay: Run');
-});
-
-// Instruction 3: the driver's text (the replay is run through the scratch plugin; the count comes from the studio answers at run time).
-const DRIVER = () => readFileSync(new URL('./screens-record-check.mjs', import.meta.url), 'utf8');
-
-test('the driver names replay-plugin, replayEnvironment, REPLAY_COMMAND_QUERY and expectedCalls', () => {
+test('the driver names none of the replay plugin, the replay variables or the replaced readers', () => {
   const text = DRIVER();
-  for (const name of ['replay-plugin', 'replayEnvironment', 'REPLAY_COMMAND_QUERY', 'expectedCalls']) assert.ok(text.includes(name), name);
+  for (const name of ['replay-plugin', 'JAWATA_SCREENS_REPLAY', 'REPLAY_COMMAND_QUERY', 'replayEnvironment', 'expectedCalls', 'expectedRecordedCalls', 'maxExpectedCalls', 'MANAGER_ONLY_CALLS']) {
+    assert.equal(text.includes(name), false, `the driver does not name ${name}`);
+  }
 });
 
-test('the driver holds the compile-tests message and the three default paths', () => {
+test('the driver holds the four default paths: the serve file, the answers file, the studio answers and the dispatched file', () => {
   const text = DRIVER();
-  assert.ok(text.includes("the chat's compile-tests row must run first"), 'the compile message');
-  for (const path of [
-    '/tmp/28l-chat-merge/packages/vscode/out/test-visual/screensReplay.js',
-    '/tmp/live-screens-answers.json',
-    '/tmp/28l-mcp-s6b/org.jawata.mcp.tests/test-resources/screens',
-  ]) assert.ok(text.includes(path), path);
+  for (const path of ['/tmp/c4-live/serve.json', '/tmp/c4-live/ide/answers.json', '/tmp/live-screens-answers.json', '/tmp/c4-live/ide/dispatched.txt']) {
+    assert.ok(text.includes(path), path);
+  }
 });
 
 test('the driver text holds no literal 55 and the reads module holds no literal 55', () => {
   const literal = /(?<![0-9])55(?![0-9])/;
   assert.equal(literal.test(DRIVER()), false, 'the driver holds no 55');
-  assert.equal(literal.test(readFileSync(new URL('./screens-record-reads.mjs', import.meta.url), 'utf8')), false, 'the reads module holds no 55');
+  assert.equal(literal.test(MODULE()), false, 'the reads module holds no 55');
 });
 
 test('the driver handles the replay error file: its text names .error', () => {
   assert.ok(DRIVER().includes('.error'), 'the driver reads the .error file');
 });
 
-// Instruction 1: the manager-only calls count towards the recorded expected count.
-const STUDIO3 = JSON.stringify({ getDashboard: { ok: true }, seatsView: { ok: true }, graphView: { ok: true } });
-const STUDIO_WITH_STATUS = JSON.stringify({ getDashboard: { ok: true }, seatsView: { ok: true }, resolutionStatus: { ok: true } });
-const RECORDED = (...names) => JSON.stringify(Object.fromEntries(names.map((name) => [name, { ok: true }])));
-const CORE3 = ['getDashboard', 'seatsView', 'graphView'];
+// The new readers of the dispatch comparison.
+test('callNamesOf of a 3-key object gives the 3 names in file order', () => {
+  assert.deepEqual(callNamesOf(JSON.stringify({ getDashboard: {}, seatsView: {}, graphView: {} })), ['getDashboard', 'seatsView', 'graphView']);
+});
 
-test('the driver names expectedRecordedCalls and maxExpectedCalls', () => {
+test('callNamesOf of an array, text that is not JSON, the empty text and null gives no names', () => {
+  for (const text of ['[]', 'not json', '', 'null']) assert.deepEqual(callNamesOf(text), [], text);
+});
+
+test('dispatchComparison of a recording that lacks engineVersions gives missing engineVersions; the FAIL line names it; exit 1', () => {
+  const comparison = dispatchComparison('getDashboard\nseatsView\nengineVersions\n', JSON.stringify({ getDashboard: { ok: true }, seatsView: { ok: true } }));
+  assert.deepEqual(comparison.missing, ['engineVersions']);
+  const line = compareLine(comparison, '');
+  assert.ok(line.startsWith('READ screens-record: FAIL'), line);
+  assert.ok(line.includes('engineVersions'), line);
+  assert.equal(compareExitCode({ ran: true, comparison, errorText: '' }), 1);
+});
+
+test('a recording whose names equal the dispatched list in another order has no missing and no extra, the ok line and exit 0', () => {
+  const comparison = dispatchComparison('a\nb\nc\n', JSON.stringify({ c: { ok: true }, a: { ok: true }, b: { ok: true } }));
+  assert.deepEqual(comparison.missing, []);
+  assert.deepEqual(comparison.extra, []);
+  assert.equal(compareLine(comparison, ''), 'READ screens-record: ok 3 calls recorded, 3 dispatched');
+  assert.equal(compareExitCode({ ran: true, comparison, errorText: '' }), 0);
+});
+
+test('a recorded call that was not dispatched is extra: the FAIL line names it and the exit code is 1', () => {
+  const comparison = dispatchComparison('a\n', JSON.stringify({ a: { ok: true }, b: { ok: true } }));
+  assert.deepEqual(comparison.extra, ['b']);
+  const line = compareLine(comparison, '');
+  assert.ok(line.startsWith('READ screens-record: FAIL') && line.includes('b'), line);
+  assert.equal(compareExitCode({ ran: true, comparison, errorText: '' }), 1);
+});
+
+test('missing a and extra b give the line READ screens-record: FAIL missing a; extra b', () => {
+  const comparison = dispatchComparison('a\n', JSON.stringify({ b: { ok: true } }));
+  assert.equal(compareLine(comparison, ''), 'READ screens-record: FAIL missing a; extra b');
+});
+
+test('an error text gives the replay failed line whatever the names, and the exit code is 1', () => {
+  const comparison = dispatchComparison('a\n', JSON.stringify({ a: { ok: true } }));
+  assert.equal(compareLine(comparison, 'boom'), 'READ screens-record: FAIL the replay failed: boom');
+  assert.equal(compareExitCode({ ran: true, comparison, errorText: 'boom' }), 1);
+});
+
+test('an empty dispatched text gives the no-call line', () => {
+  const comparison = dispatchComparison('', JSON.stringify({ a: { ok: true } }));
+  assert.equal(compareLine(comparison, ''), 'READ screens-record: FAIL no call was dispatched');
+});
+
+test('compareExitCode with ran false is 2 even when the names are equal', () => {
+  const comparison = dispatchComparison('a\n', JSON.stringify({ a: { ok: true } }));
+  assert.equal(compareExitCode({ ran: false, comparison, errorText: '' }), 2);
+});
+
+test('dispatchComparison ignores blank lines and surrounding spaces in the dispatched text', () => {
+  const comparison = dispatchComparison('  a \n\n   \nb\n', JSON.stringify({ a: { ok: true }, b: { ok: true } }));
+  assert.deepEqual(comparison.dispatched, ['a', 'b']);
+  assert.deepEqual(comparison.missing, []);
+});
+
+// The envelope of one call: the host frame's listener (webview.js:520, :528) takes { target, channel, data } and hands data on.
+test('callMessage of theme with no args holds, as data, the call with id 1000000 and no args, on the onmessage channel', () => {
+  assert.deepEqual(callMessage(1000000, 'theme', []), { channel: 'onmessage', data: { type: 'call', id: 1000000, name: 'theme', args: [] } });
+});
+
+test('callEnvelopeId of 0 is 1000000 and of 5 is 1000005', () => {
+  assert.equal(callEnvelopeId(0), 1000000);
+  assert.equal(callEnvelopeId(5), 1000005);
+});
+
+test('the driver posts each call from the frame with its envelope: it names callMessage, callEnvelopeId and frame.evaluate', () => {
   const text = DRIVER();
-  for (const name of ['expectedRecordedCalls', 'maxExpectedCalls']) assert.ok(text.includes(name), name);
+  for (const name of ['callMessage(', 'callEnvelopeId(', 'frame.evaluate(']) assert.ok(text.includes(name), name);
 });
 
-test('MANAGER_ONLY_CALLS names resolutionStatus and engineVersions, in that order', () => {
-  assert.deepEqual(MANAGER_ONLY_CALLS, ['resolutionStatus', 'engineVersions']);
+test('the driver no longer says that no name is posted for the whole list', () => {
+  assert.equal(DRIVER().includes('no name is posted'), false, 'the driver holds no whole-list NOT BUILT text');
 });
 
-test('expectedRecordedCalls of a 3-call studio and a recording of those 3 plus both manager calls is 5, and the ok line and exit 0 follow', () => {
-  const expected = expectedRecordedCalls(STUDIO3, RECORDED(...CORE3, 'resolutionStatus', 'engineVersions'));
-  assert.equal(expected, 5);
-  assert.equal(replayLine({ calls: 5, okCalls: 5, failedNames: [] }, expected, ''), 'READ screens-record: ok 5 calls recorded (0 failed), 5 expected');
-  assert.equal(recordExitCode({ ran: true, calls: 5, expected: 5 }), 0);
-});
-
-test('expectedRecordedCalls of a 3-call studio and a recording of those 3 plus only engineVersions is 4', () => {
-  assert.equal(expectedRecordedCalls(STUDIO3, RECORDED(...CORE3, 'engineVersions')), 4);
-});
-
-test('expectedRecordedCalls of a 3-call studio and a recording of exactly those 3 is 3, and a recording of 2 of them is still 3 so 2 recorded is the FAIL line', () => {
-  assert.equal(expectedRecordedCalls(STUDIO3, RECORDED(...CORE3)), 3);
-  assert.equal(expectedRecordedCalls(STUDIO3, RECORDED('getDashboard', 'seatsView')), 3);
-  assert.equal(replayLine({ calls: 2, okCalls: 2, failedNames: [] }, 3, ''), 'READ screens-record: FAIL 2 calls recorded, 3 expected');
-});
-
-test('expectedRecordedCalls ignores a recorded call that is neither studio nor manager: 3 studio calls plus somethingElse is 3, and 4 recorded is FAIL with exit 1', () => {
-  const expected = expectedRecordedCalls(STUDIO3, RECORDED(...CORE3, 'somethingElse'));
-  assert.equal(expected, 3);
-  assert.equal(replayLine({ calls: 4, okCalls: 4, failedNames: [] }, expected, ''), 'READ screens-record: FAIL 4 calls recorded, 3 expected');
-  assert.equal(recordExitCode({ ran: true, calls: 4, expected }), 1);
-});
-
-test('expectedRecordedCalls adds only the manager call the studio lacks: a studio holding resolutionStatus plus a recording with engineVersions is 4', () => {
-  assert.equal(expectedRecordedCalls(STUDIO_WITH_STATUS, RECORDED('getDashboard', 'seatsView', 'resolutionStatus', 'engineVersions')), 4);
-});
-
-test('expectedRecordedCalls is 0 for a studio text that is not a JSON object, whatever the recorded text is', () => {
-  for (const studio of ['', '[]', 'not json']) assert.equal(expectedRecordedCalls(studio, RECORDED(...CORE3, 'engineVersions')), 0, studio);
-});
-
-test('expectedRecordedCalls for a valid studio is the studio count when the recorded text is empty or not JSON', () => {
-  assert.equal(expectedRecordedCalls(STUDIO3, ''), 3);
-  assert.equal(expectedRecordedCalls(STUDIO3, 'not json'), 3);
-});
-
-test('maxExpectedCalls of a 3-call studio is 5, of a studio holding resolutionStatus is 4, and of a text that is not a JSON object is 0', () => {
-  assert.equal(maxExpectedCalls(STUDIO3), 5);
-  assert.equal(maxExpectedCalls(STUDIO_WITH_STATUS), 4);
-  for (const studio of ['[]', 'not json', '']) assert.equal(maxExpectedCalls(studio), 0, studio);
+test('the reads module exports none of the eight replaced names', () => {
+  for (const name of ['MANAGER_ONLY_CALLS', 'expectedRecordedCalls', 'maxExpectedCalls', 'expectedCalls', 'replayEnvironment', 'REPLAY_COMMAND_QUERY', 'replayLine', 'recordExitCode']) {
+    assert.equal(new RegExp(`\\b${name}\\b`).test(MODULE()), false, `the reads module does not name ${name}`);
+  }
 });

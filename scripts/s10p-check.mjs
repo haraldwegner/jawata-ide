@@ -1,0 +1,252 @@
+// The Seats window check of the C5 audit (the window row `s10p-check`): starts the built app with the switchable stand-in studio
+// (s10p-standin.mjs, a wrapper of screens-standin.mjs) and stand-in agents only, in a fresh HOME and profile under /tmp, opens the
+// Screens view and its Seats tab, and prints one line per clause to the readers of s10p-reads.mjs:
+//  - READ seats-engine-list: the seat names the stand-in studio holds are whole words of the Seats tab's text;
+//  - READ seats-refused-reason: one seat change is tried through its own command switch; the stand-in engine refuses it, and the
+//    engine's reason is shown in the Seats tab after the change;
+//  - NOT BUILT profiler-hottest: the Screens page has no profiler screen (App.svelte lines 427-486 list the tabs);
+//  - NOT BUILT adapter-second-host: the built app reads no extension-development switch, so the adapter suite cannot run in it.
+// Exits 1 on any FAIL line, 2 when the app could not start, else 0 (a NOT BUILT line is neither).
+// Written and syntax-checked, NOT run: no window, no build. The test manager runs it under the window lock.
+//
+// The one control clicked that changes anything is the seat's command switch (`.seat-command`, SeatsView.svelte lines 420-430); the
+// row is opened by its summary only to read the refusal, and nothing else is clicked besides the Screens view and the Seats tab.
+//
+// GUESSES (inferred, to be confirmed on the first run):
+//  - the way in: the palette query SCREENS_VIEW_QUERY (F1, type, Enter); as a fallback the view's part header SCREENS_VIEW_HEADER is
+//    clicked (as screens-check.mjs does).
+//  - the Seats tab: the `button.tab` whose text is Seats (App.svelte line 454).
+//  - the refusal text: the stand-in engine's answer for seatChange, `the stand-in engine has no answer for seatChange`, which the
+//    studio shows in the row's details (SeatsView.svelte lines 505-506) as String(error); its exact wording reaches the page through
+//    the port's error text, which was not traced; the reading looks for it as a plain substring.
+//  - the row is opened by a click on its summary when the refusal is not in the page text (the details block hides it otherwise).
+//  - the Seats tab text is the Screens frame's document innerText.
+//  - the debug port 9347 and the app launch by the built electron binary, as screens-check.mjs does.
+//  - the stand-in process ends by its pid file (stand-in.pid), only that pid, and only when it answers kill(pid, 0).
+import { spawn } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
+import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading } from './s10p-reads.mjs';
+import { frameHolding } from './wizard-reads.mjs';
+import { uxLaunchEnvironment } from './ux-reads.mjs';
+import { commentsLaunchArguments } from './comments-reads.mjs';
+import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
+import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
+import { appFailureBlock, pageChoice } from './window-reads.mjs';
+
+const SHOTS = '/tmp/28l-s10p-check';
+const APP_LOG = join(SHOTS, 's10p-app.log');
+const DEBUG_PORT = 9347;
+const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
+const STAND_IN = join(ROOT, 'scripts', 's10p-standin.mjs');
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500 };
+const TAB_SELECTOR = 'button.tab';
+const SEATS_TAB = 'Seats';
+const SEAT_SWITCH_SELECTOR = '.seat-command';
+const SEAT_ROW_SUMMARY_SELECTOR = 'details.seat-row > summary';
+
+// The two clauses this build cannot measure, with the cause read from the files named in the comments of this driver.
+const PROFILER_CAUSE = 'the Screens page has no profiler screen (packages/studio-screens/src/App.svelte lines 427-486 list the tabs: Dashboard, Memory, Reporting, Seats, Workflow, Comments when enabled, Settings, Help)';
+const ADAPTER_CAUSE = 'the built app reads no extensionDevelopmentPath or extensionTestsPath switch (searched scripts/ and node_modules/@theia/core/lib/electron-main: no file), and the adapter suite is run by @vscode/test-cli in a VS Code host (packages/vscode/.vscode-test.mjs)';
+// Set to true only when a clause is measurable; the readings are then applied to the captured output, which this build does not produce.
+const PROFILER_BUILT = false;
+const ADAPTER_BUILT = false;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function debugPortAnswers() {
+  try {
+    return (await fetch(`${DEBUG_URL}/json/version`)).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** The text the Screens frame shows: its document's visible text. */
+async function frameText(frame) {
+  return frame.evaluate(() => document.body.innerText);
+}
+
+/** The Screens frame: the frame holding the tab bar, searched for WAIT.screensMs. */
+async function waitForScreensFrame(page) {
+  const until = Date.now() + WAIT.screensMs;
+  while (Date.now() < until) {
+    const found = await frameHolding(page, 'nav.nav-tabs');
+    if (found) return found;
+    await sleep(WAIT.pollMs);
+  }
+  return null;
+}
+
+/** Clicks the Screens view's part header in the side bar; true when a part of that header text was found and clicked. */
+async function clickScreensHeader(page) {
+  return page.evaluate((header) => {
+    const part = [...document.querySelectorAll('.theia-view-container-part-header')].find((e) => e.textContent.trim() === header);
+    if (!part) return false;
+    part.click();
+    return true;
+  }, SCREENS_VIEW_HEADER);
+}
+
+/** Ends the stand-in by its pid file: only that pid, and only when it answers kill(pid, 0). */
+function stopStandIn(handoffDir) {
+  if (handoffDir === null) return;
+  const pidFile = join(handoffDir, 'stand-in.pid');
+  if (!existsSync(pidFile)) return;
+  const pid = Number.parseInt(readFileSync(pidFile, 'utf8').trim(), 10);
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(pid, 0);
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    // The stand-in has already ended.
+  }
+}
+
+async function main() {
+  mkdirSync(SHOTS, { recursive: true });
+  let puppeteer;
+  try {
+    puppeteer = await import('puppeteer-core');
+  } catch {
+    console.log('s10p check: puppeteer-core cannot be imported');
+    return 2;
+  }
+  if (!existsSync(ELECTRON)) {
+    console.log(`s10p check: no Electron binary at ${ELECTRON}; run npm install first`);
+    return 2;
+  }
+
+  const lines = [];
+  const say = (line) => {
+    lines.push(line);
+    console.log(line);
+  };
+  const folders = makeRunFolders('/tmp');
+  let child = null;
+  let ended = null;
+  let logFd = null;
+  let browser = null;
+  let handoffDir = null;
+  try {
+    // (a) the app environment: HOME at the run's home, PATH at one stand-in folder; a real agent program on it is refused.
+    const standIn = makeStandInPath(folders.home);
+    assertNoRealAgent(standIn, standIn);
+    handoffDir = join(folders.home, 'handoff');
+    const scratch = join(folders.home, 'scratch-folder');
+    mkdirSync(handoffDir, { recursive: true });
+    mkdirSync(scratch, { recursive: true });
+    const configDir = join(folders.home, '.theia');
+    mkdirSync(configDir, { recursive: true });
+    const settings = { jawataChat: { studio: { command: process.execPath, args: [STAND_IN, handoffDir, 'none'], handoffDir }, screens: true } };
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify(settings));
+    const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
+
+    // (b) the app, with the debug port and the run's own profile and scratch folder; its output goes into the log file.
+    logFd = openSync(APP_LOG, 'w');
+    child = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, scratch), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
+    closeSync(logFd);
+    logFd = null;
+    child.on('exit', (exitCode, signal) => { ended = { code: exitCode, signal }; });
+    const until = Date.now() + WAIT.debugPortMs;
+    while (ended === null && !(await debugPortAnswers())) {
+      if (Date.now() > until) throw new Error(`no debug port on ${DEBUG_URL} within ${WAIT.debugPortMs} ms`);
+      await sleep(500);
+    }
+    if (ended !== null) {
+      for (const line of appFailureBlock(ended.code, ended.signal, readFileSync(APP_LOG, 'utf8'))) say(line);
+      return 2;
+    }
+
+    const puppeteerBrowser = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
+    browser = puppeteerBrowser;
+    const pages = await browser.pages();
+    const index = pageChoice(pages.map((p) => p.url()));
+    if (index === -1) {
+      say('READ seats-engine-list: FAIL could not find the window');
+      return 1;
+    }
+    const page = pages[index];
+    await page.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
+    await sleep(WAIT.startMs);
+
+    // (c) open the Screens view: the palette query first; as a fallback the view's part header.
+    await page.keyboard.press('F1');
+    await sleep(WAIT.settleMs);
+    await page.keyboard.type(SCREENS_VIEW_QUERY);
+    await page.keyboard.press('Enter');
+    let frame = await waitForScreensFrame(page);
+    if (frame === null && (await clickScreensHeader(page))) {
+      frame = await waitForScreensFrame(page);
+    }
+    if (frame === null) {
+      say('READ seats-engine-list: FAIL no Screens frame: the tab bar was not found after the palette and the part header');
+      say('READ seats-refused-reason: FAIL no Screens frame');
+      return 1;
+    }
+
+    // (d) the Seats tab, and its text.
+    const labels = await frame.$$eval(TAB_SELECTOR, (buttons) => buttons.map((button) => button.textContent.trim()));
+    const seatsIndex = labels.indexOf(SEATS_TAB);
+    if (seatsIndex === -1) {
+      say(`READ seats-engine-list: FAIL no tab named ${SEATS_TAB}; the tabs are ${JSON.stringify(labels)}`);
+      say('READ seats-refused-reason: FAIL no Seats tab');
+    } else {
+      const buttons = await frame.$$(TAB_SELECTOR);
+      await buttons[seatsIndex].click();
+      await sleep(WAIT.settleMs);
+      const seatNames = answersFor(handoffDir).seatsView.seats.map((seat) => seat.name);
+      const tabText = await frameText(frame);
+      say(seatsListReading({ tabText, seatNames }));
+
+      // (e) one seat change through its own switch; the stand-in engine refuses it, and the refusal is read in the row.
+      const switchButton = await frame.$(SEAT_SWITCH_SELECTOR);
+      if (switchButton === null) {
+        say(`READ seats-refused-reason: FAIL no seat switch on the Seats tab, it reads ${tabText.slice(0, 160)}`);
+      } else {
+        await switchButton.click();
+        await sleep(WAIT.settleMs);
+        let after = await frameText(frame);
+        if (!after.includes(REFUSAL_REASON)) {
+          const summary = await frame.$(SEAT_ROW_SUMMARY_SELECTOR);
+          if (summary !== null) {
+            await summary.click();
+            await sleep(WAIT.settleMs);
+          }
+          after = await frameText(frame);
+        }
+        say(seatRefusedReading({ tabText: after, reason: REFUSAL_REASON }));
+      }
+    }
+
+    // (f) the two clauses this build cannot measure: each prints its NOT BUILT line with its cause.
+    if (PROFILER_BUILT) {
+      say('READ profiler-hottest: FAIL the profiler reading is not wired in this build');
+    } else {
+      say(notBuiltLine('profiler-hottest', PROFILER_CAUSE));
+    }
+    if (ADAPTER_BUILT) {
+      const suiteOutput = readFileSync(join(SHOTS, 'adapter-suite.txt'), 'utf8');
+      say(adapterReading({ suiteOutput }));
+    } else {
+      say(notBuiltLine('adapter-second-host', ADAPTER_CAUSE));
+    }
+    return lines.some((line) => line.includes(': FAIL ')) ? 1 : 0;
+  } catch (error) {
+    say(`READ seats-engine-list: FAIL could not read: ${error.message}`);
+    return 1;
+  } finally {
+    if (logFd !== null) closeSync(logFd);
+    if (browser !== null) await browser.disconnect();
+    if (child !== null) await stopApp(child, () => ended !== null);
+    stopStandIn(handoffDir);
+    removeRunFolders(folders);
+  }
+}
+
+process.exitCode = await main();

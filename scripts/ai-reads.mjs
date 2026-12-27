@@ -72,10 +72,60 @@ export function aiPaletteReading({ queryAi, queryAgent, control, ownNames = [] }
 }
 
 // The side-bar tab titles of the window and the text of the chat view's frames. The chat is a webview, so its text comes from the frames,
-// not from a part element: a jawata chat tab must exist, and its frame text must not be blank.
+// not from a part element: a jawata chat tab must exist, its frame text must not be blank, and the text (read with the `/` list opened)
+// must name seats or skills, as the chat view lists them.
 export function chatReading({ tabTitles, frameText }) {
   const hasChat = tabTitles.some((title) => /jawata\s*chat/i.test(title));
   if (!hasChat) return `READ ai-chat-jawata: FAIL no jawata chat tab in the window, the tabs are ${JSON.stringify(tabTitles)}`;
   if (frameText.trim().length === 0) return 'READ ai-chat-jawata: FAIL the jawata chat frame text is empty';
+  if (!/\b(seats|skills)\b/i.test(frameText)) {
+    return `READ ai-chat-jawata: FAIL the jawata chat frame text names neither seats nor skills, it reads ${frameText.slice(0, 160)}`;
+  }
   return 'READ ai-chat-jawata: ok';
+}
+
+// The opened `/` list of the chat view: its group headings are Seats and Skills (InputArea.tsx lines 14-18). The sentence the view
+// shows when the agent sent no commands (InputArea.tsx line 293) is always a FAIL.
+const NO_COMMANDS_SENTENCE = 'The agent sent no commands for this session, so there is nothing to pick here.';
+
+export function chatSeatsSkillsReading({ listText }) {
+  if (listText.includes(NO_COMMANDS_SENTENCE)) {
+    return `READ chat-seats-skills: FAIL the opened list says "${NO_COMMANDS_SENTENCE}"`;
+  }
+  const headings = ['Seats', 'Skills'].filter((heading) => new RegExp(`\\b${heading}\\b`).test(listText));
+  if (headings.length === 2) return 'READ chat-seats-skills: ok';
+  const found = headings.length === 0 ? 'none' : headings.join(' and ');
+  return `READ chat-seats-skills: FAIL the opened list holds ${found}, it reads ${listText.slice(0, 160)}`;
+}
+
+/**
+ * Stub: not built yet.
+ *
+ * @param {string} nodePath
+ * @returns {string}
+ */
+export function standInAgentSource(nodePath) {
+  const lines = [
+    `#!${nodePath}`,
+    '// The stand-in agent program of the AI window check: it speaks ACP as newline-delimited JSON-RPC on stdin and stdout.',
+    '// It answers initialize and session/new as the recorded session R3 does, sends two seats and two skills once the session is made,',
+    '// answers every other request with an empty result, and ends when stdin ends.',
+    "import readline from 'node:readline';",
+    'const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");',
+    'const group = (name, kind) => ({ name, description: "The stand-in " + kind + " " + name + ".", _meta: { "jawata/group": kind } });',
+    'const COMMANDS = [group("stand-in-seat-a", "seat"), group("stand-in-seat-b", "seat"), group("stand-in-skill-a", "skill"), group("stand-in-skill-b", "skill")];',
+    'const answer = (message) => {',
+    '  if (message.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: false }, agentInfo: { name: "stand-in", title: "stand-in", version: "0.0.0" }, authMethods: [] };',
+    '  if (message.method === "session/new") return { sessionId: "stand-in-session", configOptions: [] };',
+    '  return {};',
+    '};',
+    'readline.createInterface({ input: process.stdin }).on("line", (line) => {',
+    '  if (line.trim() === "") return;',
+    '  const message = JSON.parse(line);',
+    '  if (message.id === undefined) return;',
+    '  send({ jsonrpc: "2.0", id: message.id, result: answer(message) });',
+    '  if (message.method === "session/new") send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "stand-in-session", update: { sessionUpdate: "available_commands_update", availableCommands: COMMANDS } } });',
+    '});',
+  ];
+  return `${lines.join('\n')}\n`;
 }

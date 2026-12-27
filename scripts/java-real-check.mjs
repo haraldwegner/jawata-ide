@@ -1,0 +1,233 @@
+// The real-engine Java window check (the window row `java-real-check`): starts the built app with the jawata-java extension pointed at the
+// REAL engine (`java -jar $JAWATA_ENGINE_JAR --lsp`, the command jawata-java's launch.ts runs from the setting, no stand-in launcher), opens
+// Hello.java, then prints one READ line per point and exits 1 on any FAIL. Exit 2 when the app or the engine jar is missing.
+// Written and syntax-checked, NOT run: the test manager runs it under the window lock with the real engine.
+//
+// Nothing here starts the engine itself: the app starts it through the extension. The engine process is stopped by the app's stop (stopApp).
+//
+// GUESSES, to be confirmed on the first run:
+//  - the engine command: `java -jar <JAWATA_ENGINE_JAR> --lsp` with no `--url`; the provenance file of the vscode-java fixtures also names
+//    `--url <address>`, the address of an engine already running, which this check does not start.
+//  - the process line: `ps -eo args` lists the engine as a Java runtime line that names the jar path.
+//  - the Hello.java open: a double-click on the explorer row whose text is exactly `Hello.java` (as java-check.mjs opens by the explorer node).
+//  - the editor colour spans: `.monaco-editor .view-line span` with the computed colour of each span; the token text is the span's text.
+//  - the breakpoint: a click at the glyph margin of the editor line that holds `System.out.println` (`.margin-view-overlays > div`).
+//  - the debug launch: the command palette (Ctrl+Shift+P), then the typed command `Debug: Start Debugging`, then Enter. If that command is
+//    not in the palette the point prints a FAIL line naming the palette; no other way to start a debug launch is tried.
+//  - the paused state: an element of class `theia-debug-top-stack-frame` or `debug-top-stack-frame-column` in the page.
+import { spawn, execFileSync } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading } from './java-real-reads.mjs';
+import { uxLaunchEnvironment } from './ux-reads.mjs';
+import { commentsLaunchArguments } from './comments-reads.mjs';
+import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
+import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
+import { appFailureBlock, pageChoice } from './window-reads.mjs';
+
+const SHOTS = '/tmp/28l-java-real-check';
+const APP_LOG = join(SHOTS, 'java-real-app.log');
+const DEBUG_PORT = 9348;
+const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
+const ENGINE_JAR = process.env.JAWATA_ENGINE_JAR || '';
+const WAIT = { debugPortMs: 120000, engineMs: 120000, settleMs: 500, openMs: 15000, pausedMs: 60000 };
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function importPuppeteer() {
+  try {
+    return await import('puppeteer-core');
+  } catch {
+    return null;
+  }
+}
+
+async function jsonVersionAnswers() {
+  try {
+    return (await fetch(`${DEBUG_URL}/json/version`)).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Runs one reading; a point that cannot be read is a FAIL line, not a stop, so the other points still print. */
+async function point(results, name, reading) {
+  try {
+    results.push(await reading());
+  } catch (error) {
+    results.push(`READ ${name}: FAIL could not read: ${error.message}`);
+  }
+}
+
+/** The process list as `ps -eo args` writes it, one process per line. */
+function processList() {
+  return execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' });
+}
+
+/** A folder holding Hello.java: a class with a main method whose parameter is named args, opened as the window's folder. */
+function javaFolder(root) {
+  const dir = join(root, 'java-folder');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'Hello.java'), 'public class Hello {\n  public static void main(String[] args) {\n    System.out.println("hello");\n  }\n}\n');
+  return dir;
+}
+
+/** The user settings that point the jawata-java extension at the real engine: java, the engine jar, and --lsp, as launch.ts requires. */
+function realServerSettings(jar) {
+  return { 'jawataJava.server': { command: 'java', args: ['-jar', jar, '--lsp'] } };
+}
+
+// Clicks the first element whose own text is exactly `text`, with a double click when `twice` is set. Answers false when none is found.
+async function clickText(page, selector, text, twice = false) {
+  const box = await page.evaluate((sel, label) => {
+    const hit = [...document.querySelectorAll(sel)].find((e) => (e.textContent || '').trim() === label);
+    if (!hit) return null;
+    const b = hit.getBoundingClientRect();
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  }, selector, text);
+  if (box === null) return false;
+  await page.mouse.click(box.x, box.y, { clickCount: twice ? 2 : 1 });
+  return true;
+}
+
+/** The colour and text of every token span of the editor's first lines, as the page computes them. */
+async function tokenColours(page) {
+  return page.evaluate(() => [...document.querySelectorAll('.monaco-editor .view-line span')]
+    .filter((s) => (s.textContent || '').trim() !== '')
+    .map((s) => ({ text: (s.textContent || '').trim(), colour: getComputedStyle(s).color })));
+}
+
+async function main() {
+  if (ENGINE_JAR === '' || !existsSync(ENGINE_JAR)) {
+    console.log(`READ java-real-one-server: FAIL no engine jar at ${ENGINE_JAR === '' ? '(JAWATA_ENGINE_JAR is not set)' : ENGINE_JAR}`);
+    return 2;
+  }
+  mkdirSync(SHOTS, { recursive: true });
+  const puppeteer = await importPuppeteer();
+  if (!puppeteer) {
+    console.log('java real check: puppeteer-core cannot be imported');
+    return 2;
+  }
+  if (!existsSync(ELECTRON)) {
+    console.log(`java real check: no Electron binary at ${ELECTRON}; run npm install first`);
+    return 2;
+  }
+
+  const folders = makeRunFolders('/tmp');
+  const scratch = mkdtempSync('/tmp/java-real-check-');
+  const opened = javaFolder(scratch);
+  const results = [];
+  let child = null;
+  let ended = null;
+  let logFd = null;
+  try {
+    // (1) the app environment: HOME at the run's home, PATH at one stand-in folder; a real agent program on it is refused.
+    const standIn = makeStandInPath(folders.home);
+    const configDir = join(folders.home, '.theia');
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify(realServerSettings(ENGINE_JAR)));
+    let env;
+    try {
+      assertNoRealAgent(standIn, standIn);
+      env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
+    } catch (error) {
+      console.log(`java real check: could not start the app environment: ${error.message}`);
+      return 1;
+    }
+
+    // (2) the app, with the debug port, the Java folder as its workspace; the log goes into the check's folder.
+    logFd = openSync(APP_LOG, 'w');
+    child = spawn(ELECTRON, [...commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, opened), '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
+    closeSync(logFd);
+    logFd = null;
+    child.on('exit', (code, signal) => { ended = { code, signal }; });
+    const until = Date.now() + WAIT.debugPortMs;
+    while (ended === null && !(await jsonVersionAnswers())) {
+      if (Date.now() > until) throw new Error(`timed out waiting for ${DEBUG_URL}/json/version`);
+      await sleep(WAIT.settleMs);
+    }
+    if (ended !== null) {
+      for (const line of appFailureBlock(ended.code, ended.signal, readFileSync(APP_LOG, 'utf8'))) console.log(line);
+      return 1;
+    }
+
+    const browser = await puppeteer.default.connect({ browserURL: DEBUG_URL });
+    const pages = await browser.pages();
+    const index = pageChoice(pages.map((p) => p.url()));
+    if (index === -1) {
+      console.log('READ java-real-one-server: FAIL no workbench page found');
+      return 1;
+    }
+    const page = pages[index];
+    await page.setViewport({ width: 1600, height: 1000 });
+
+    // The engine has up to WAIT.engineMs to start; the one-server reading is taken once it is up or the time has passed.
+    const engineUntil = Date.now() + WAIT.engineMs;
+    let list = processList();
+    while (realServerReading({ processList: list, engineJar: ENGINE_JAR }).includes('FAIL') && Date.now() < engineUntil) {
+      await sleep(WAIT.settleMs * 4);
+      list = processList();
+    }
+
+    // Hello.java is opened by a double-click on its explorer row (a guess, see the top comment).
+    await point(results, 'java-real-one-server', async () => {
+      const opening = await clickText(page, '.theia-TreeNode, .theia-tree-node', 'Hello.java', true);
+      await sleep(WAIT.openMs);
+      if (!opening) return 'READ java-real-one-server: FAIL the explorer row Hello.java was not found to open it';
+      return realServerReading({ processList: list, engineJar: ENGINE_JAR });
+    });
+    await point(results, 'java-real-no-jdtls', async () => realNoJdtlsReading({ processList: list }));
+    await point(results, 'java-real-colours', async () => realColoursReading({ tokenColours: await tokenColours(page) }));
+
+    // The breakpoint is set in the gutter of the line that holds System.out.println, then the debug launch starts from the palette.
+    await point(results, 'java-real-debug', async () => {
+      const gutter = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.monaco-editor .view-line')];
+        const line = rows.findIndex((r) => (r.textContent || '').includes('System.out.println'));
+        const margin = document.querySelectorAll('.margin-view-overlays > div')[line];
+        if (!margin) return null;
+        const b = margin.getBoundingClientRect();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      });
+      if (gutter === null) return realDebugReading({ stopped: false, frameText: 'no editor line holds System.out.println' });
+      await page.mouse.click(gutter.x, gutter.y);
+      await page.keyboard.down('Control');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('KeyP');
+      await page.keyboard.up('Shift');
+      await page.keyboard.up('Control');
+      await page.keyboard.type('Debug: Start Debugging');
+      await sleep(WAIT.settleMs);
+      await page.keyboard.press('Enter');
+      const pausedUntil = Date.now() + WAIT.pausedMs;
+      let stopped = false;
+      let frameText = '';
+      while (Date.now() < pausedUntil) {
+        const read = await page.evaluate(() => {
+          const frame = document.querySelector('.theia-debug-top-stack-frame, .debug-top-stack-frame-column');
+          return frame === null ? null : (frame.textContent || '').trim();
+        });
+        if (read !== null) {
+          stopped = true;
+          frameText = read;
+          break;
+        }
+        await sleep(WAIT.settleMs);
+      }
+      return realDebugReading({ stopped, frameText });
+    });
+  } catch (error) {
+    results.push(`READ java-real-one-server: FAIL could not read: ${error.message}`);
+  } finally {
+    for (const line of results) console.log(line);
+    if (child !== null) await stopApp(child, () => ended !== null);
+    removeRunFolders(folders);
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  return results.some((line) => line.includes(': FAIL ')) ? 1 : 0;
+}
+
+process.exitCode = await main();

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { offerUpdate } from '../src/electron-main/update-offer.js';
-import { UPDATE_ADDRESS } from '../src/electron-main/update-address.js';
+import { UPDATE_ADDRESS, updateAddress } from '../src/electron-main/update-address.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const electronMain = path.join(here, '..', 'src', 'electron-main');
@@ -110,6 +110,32 @@ test('UPDATE_ADDRESS equals https://jawata.org/version.json', () => {
   assert.equal(UPDATE_ADDRESS, 'https://jawata.org/version.json');
 });
 
+test('updateAddress without the variable answers the real address', () => {
+  assert.equal(updateAddress({}), 'https://jawata.org/version.json');
+});
+
+test('updateAddress with an empty JAWATA_UPDATE_ADDRESS answers the real address', () => {
+  assert.equal(updateAddress({ JAWATA_UPDATE_ADDRESS: '' }), 'https://jawata.org/version.json');
+});
+
+test('updateAddress with JAWATA_UPDATE_ADDRESS answers that address', () => {
+  assert.equal(
+    updateAddress({ JAWATA_UPDATE_ADDRESS: 'http://127.0.0.1:4321/version.json' }),
+    'http://127.0.0.1:4321/version.json',
+  );
+});
+
+test('the main module reads the address once through updateAddress(process.env) and not the variable itself', () => {
+  const source = fs.readFileSync(path.join(electronMain, 'jawata-electron-main-module.js'), 'utf8');
+  assert.equal(source.split('updateAddress(process.env)').length - 1, 1);
+  assert.ok(!source.includes('JAWATA_UPDATE_ADDRESS'));
+});
+
+test('the main module no longer imports UPDATE_ADDRESS', () => {
+  const source = fs.readFileSync(path.join(electronMain, 'jawata-electron-main-module.js'), 'utf8');
+  assert.ok(!source.includes('UPDATE_ADDRESS'));
+});
+
 test('update-offer.js and update-notifier.js contain no jawata.org and none of the platform texts', () => {
   for (const name of ['update-offer.js', 'update-notifier.js']) {
     const source = fs.readFileSync(path.join(electronMain, name), 'utf8');
@@ -134,7 +160,8 @@ test('the main module contains the contribution wiring and keeps the rebind', ()
     'JawataUpdateContribution',
     'onStart',
     'offerUpdate',
-    'UPDATE_ADDRESS',
+    'showUpdateOffer(offer, { dialog, shell })',
+    'updateAddress(process.env)',
     'bind(ElectronMainApplicationContribution)',
     'rebind(ElectronMainApplication)',
   ]) {

@@ -1,18 +1,24 @@
 // The screens recorder (the window row screens-record-check): starts the built app with the stand-in studio serveStudio.mjs, which turns
-// the studio's serve.json into the handoff files, opens the Screens view, clicks every tab, then runs the screens replay through the
-// scratch plugin in scripts/replay-plugin (handed to the app as an extra plugins folder). The replay's calls are written by the
-// extension's recorder (JAWATA_SCREENS_RECORD) into the answers file, which the driver waits for and reads. Prints one READ line and one DIAG line. Stand-in agents only.
+// the studio's serve.json into the handoff files, opens the Screens view and clicks every tab. The calls are the names of the studio
+// answers file, in its order. The driver writes the names it dispatched to the dispatched file and compares them with the calls the
+// extension's recorder (JAWATA_SCREENS_RECORD) wrote into the answers file. Prints one READ line and one DIAG line. Stand-in agents only.
+// The posting: each call is sent into the Screens frame as the webview's preload sends a message to its parent window, a window message
+// { target, channel: 'onmessage', data: { type: 'call', id, name, args } } (the host's listener, webview.js:520 and :528; the id of the
+// webview is on the frame element, webview.js:188). Only the calls with no argument are posted, from the list NO_ARGUMENT_CALLS, copied from
+// packages/vscode/src/host/screensArgKeys.ts:10-70 (the names with an empty list). A call with arguments is printed NOT BUILT: its
+// arguments come from the fixtures folder through the old replay's argsOf (packages/vscode/src/test-visual/screensReplay.ts), not yet read here.
+// Calls are not replayed through the old scratch plugin, which is gone.
 // Written and syntax-checked, NOT run: no window, no app, no build. The test manager runs it under the window lock.
 //
-// Usage: node scripts/screens-record-check.mjs [<serve.json path> [<answers file path> [<studio answers path>]]]
-// Defaults: /tmp/c4-live/serve.json, /tmp/c4-live/ide/answers.json, /tmp/live-screens-answers.json. The serve.json content is never printed.
-// Environment overrides: JAWATA_REPLAY_MODULE (compiled replay module), JAWATA_REPLAY_FIXTURES (fixtures folder). The driver compiles nothing.
+// Usage: node scripts/screens-record-check.mjs [<serve.json path> [<answers file path> [<studio answers path> [<dispatched file path>]]]]
+// Defaults: /tmp/c4-live/serve.json, /tmp/c4-live/ide/answers.json, /tmp/live-screens-answers.json, /tmp/c4-live/ide/dispatched.txt.
+// The serve.json content is never printed.
 import { spawn } from 'node:child_process';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
-import { expectedCalls, expectedRecordedCalls, maxExpectedCalls, recordExitCode, recordSettings, recordedReading, replayEnvironment, REPLAY_COMMAND_QUERY, replayLine, serveReading } from './screens-record-reads.mjs';
+import { callEnvelopeId, callMessage, callNamesOf, compareExitCode, compareLine, dispatchComparison, recordSettings, serveReading } from './screens-record-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -27,10 +33,13 @@ const DIST = join(ROOT, 'plugins', 'jawata-chat', 'extension', 'dist');
 const APP_LOG = '/tmp/28l-screens-record-app.log';
 const DEBUG_PORT = 9347;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
-const DEFAULT_REPLAY_MODULE = '/tmp/28l-chat-merge/packages/vscode/out/test-visual/screensReplay.js';
 const DEFAULT_STUDIO_ANSWERS = '/tmp/live-screens-answers.json';
-const DEFAULT_FIXTURES = '/tmp/28l-mcp-s6b/org.jawata.mcp.tests/test-resources/screens';
-const PLUGIN_SOURCE = join(ROOT, 'scripts', 'replay-plugin');
+const DEFAULT_DISPATCHED = '/tmp/c4-live/ide/dispatched.txt';
+// The calls whose parameter list is empty in screensArgKeys.ts (lines 10-70), so their arguments are [] and need no fixture.
+const NO_ARGUMENT_CALLS = ['knowledgeStatus', 'resolutionStatus', 'fieldStatus', 'seatsView', 'conversationBrains', 'engineVersions', 'workflowView',
+  'getDashboard', 'startAllRuntimes', 'stopAllRuntimes', 'reloadAllRuntimes', 'deleteAllProjects', 'permissionsView', 'redetectMcpClientPaths',
+  'downloadOrUpdateJawata', 'getServicesInventory', 'cleanLogs', 'cleanWorkspaces', 'cleanGeneratedData', 'probeServices', 'deploySeats',
+  'workspaceReadability', 'eclipseWorkspaces', 'editorUpdatePrompts', 'javaStatus', 'licenseStatus', 'languageVerticals', 'clangdCheck'];
 const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, loadMs: 8000, replayMs: 480000 };
 const TAB_SELECTOR = 'button.tab';
 const ACTIVE_CLASS = 'active';
@@ -90,8 +99,7 @@ async function main() {
   const servePath = process.argv[2] ?? '/tmp/c4-live/serve.json';
   const answersPath = process.argv[3] ?? '/tmp/c4-live/ide/answers.json';
   const studioAnswersPath = process.argv[4] ?? DEFAULT_STUDIO_ANSWERS;
-  const replayModule = process.env.JAWATA_REPLAY_MODULE ?? DEFAULT_REPLAY_MODULE;
-  const fixtures = process.env.JAWATA_REPLAY_FIXTURES ?? DEFAULT_FIXTURES;
+  const dispatchedPath = process.argv[5] ?? DEFAULT_DISPATCHED;
   const serveStudio = process.env.JAWATA_SERVE_STUDIO ?? DEFAULT_SERVE_STUDIO;
 
   let puppeteer;
@@ -131,19 +139,11 @@ async function main() {
     return 2;
   }
 
-  // The replay's inputs, checked before any folder is made: the compiled module, the studio answers (their key count is the expected calls), the fixtures.
-  if (!existsSync(replayModule)) {
-    console.log(`READ screens-record: FAIL no compiled replay at ${replayModule}; the chat's compile-tests row must run first (the test manager runs it)`);
-    return 2;
-  }
+  // The studio's calls: the keys of the studio answers file, in its order. A file with no calls is refused before any folder is made.
   const studioText = existsSync(studioAnswersPath) ? readFileSync(studioAnswersPath, 'utf8') : '';
-  const expected = expectedCalls(studioText);
-  if (expected === 0) {
+  const names = callNamesOf(studioText);
+  if (names.length === 0) {
     console.log(`READ screens-record: FAIL the studio answers file at ${studioAnswersPath} is missing or holds no calls`);
-    return 2;
-  }
-  if (!existsSync(fixtures)) {
-    console.log(`READ screens-record: FAIL the fixtures folder is missing at ${fixtures}`);
     return 2;
   }
 
@@ -158,13 +158,12 @@ async function main() {
   writeFileSync(join(configDir, 'settings.json'), JSON.stringify(recordSettings(process.execPath, serveStudio, servePath, handoffDir)));
   rmSync(answersPath, { force: true });
   rmSync(`${answersPath}.error`, { force: true });
+  rmSync(dispatchedPath, { force: true });
   mkdirSync(dirname(answersPath), { recursive: true });
-  const pluginsFolder = join(folders.home, 'extra-plugins');
-  cpSync(PLUGIN_SOURCE, join(pluginsFolder, 'replay-plugin'), { recursive: true });
+  mkdirSync(dirname(dispatchedPath), { recursive: true });
   const standIn = makeStandInPath(folders.home);
   assertNoRealAgent(standIn, standIn);
-  const replayEnv = replayEnvironment({ out: answersPath, module: replayModule, studio: studioAnswersPath, fixtures, pluginsFolder });
-  const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir, JAWATA_SCREENS_RECORD: answersPath, ...replayEnv };
+  const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir, JAWATA_SCREENS_RECORD: answersPath };
 
   let child = null;
   let ended = null;
@@ -214,28 +213,42 @@ async function main() {
       await sleep(WAIT.settleMs);
     }
 
-    // The replay: run the palette command through the scratch plugin, then wait until the answers file holds the expected calls or the plugin wrote its error file.
-    await page.keyboard.press('F1');
-    await sleep(WAIT.settleMs);
-    await page.keyboard.type(REPLAY_COMMAND_QUERY);
-    await page.keyboard.press('Enter');
+    // The calls: each studio name is posted into the Screens frame as a window message to the host (see the top comment). The host
+    // answers to the webview id on the frame element; a frame without one posts nothing.
+    const holder = await frame.frameElement();
+    const webviewId = holder ? await holder.evaluate((el) => el.dataset.webviewId ?? '') : '';
+    const dispatched = [];
+    for (const [index, name] of names.entries()) {
+      if (!NO_ARGUMENT_CALLS.includes(name)) {
+        console.log(`NOT BUILT: ${name}: its arguments need the fixtures folder through the old replay's argsOf (packages/vscode/src/test-visual/screensReplay.ts), which this driver does not read yet`);
+        continue;
+      }
+      if (webviewId === '') {
+        console.log(`NOT BUILT: ${name}: the Screens frame element holds no webview id (webview.js:188)`);
+        continue;
+      }
+      await frame.evaluate((message) => window.parent.postMessage(message, '*'), { target: webviewId, ...callMessage(callEnvelopeId(index), name, []) });
+      dispatched.push(name);
+    }
+    const dispatchedText = dispatched.map((name) => `${name}\n`).join('');
+    writeFileSync(dispatchedPath, dispatchedText);
+
+    // The wait: until the answers file holds every dispatched name, or the error file appears, or the replay wait passes.
     const errorFile = `${answersPath}.error`;
     const readAnswers = () => (existsSync(answersPath) ? readFileSync(answersPath, 'utf8') : '');
     const untilReplay = Date.now() + WAIT.replayMs;
     while (Date.now() < untilReplay) {
-      if (existsSync(errorFile) || recordedReading(readAnswers()).calls >= maxExpectedCalls(studioText)) break;
+      if (existsSync(errorFile) || dispatchComparison(dispatchedText, readAnswers()).missing.length === 0) break;
       await sleep(WAIT.pollMs);
     }
     const errorText = existsSync(errorFile) ? readFileSync(errorFile, 'utf8') : '';
-    const answersText = readAnswers();
-    const summary = recordedReading(answersText);
-    const recordedExpected = expectedRecordedCalls(studioText, answersText);
-    console.log(replayLine(summary, recordedExpected, errorText));
-    console.log(`DIAG screens-record: answers file ${answersPath}`);
-    code = recordExitCode({ ran, calls: summary.calls, expected: recordedExpected });
+    const comparison = dispatchComparison(dispatchedText, readAnswers());
+    console.log(compareLine(comparison, errorText));
+    console.log(`DIAG screens-record: answers file ${answersPath}; dispatched file ${dispatchedPath}`);
+    code = compareExitCode({ ran, comparison, errorText });
   } catch (error) {
     console.log(`READ screens-record: FAIL ${error.message}`);
-    code = recordExitCode({ ran, calls: 0, expected });
+    code = compareExitCode({ ran, comparison: dispatchComparison('', ''), errorText: '' });
   } finally {
     if (browser !== null) await browser.disconnect();
     // The app is stopped by the child this driver started; the stand-in only by its own pid file; the run folders go last.

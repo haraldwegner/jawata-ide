@@ -8,12 +8,16 @@
 //   against the project path by withAbsoluteIcon(), and the rest of the options stay as Theia builds them.
 import { ContainerModule, decorate, injectable } from '@theia/core/shared/inversify';
 import { ElectronMainApplication, ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
+import { app, dialog, shell } from 'electron';
 import { titleBarStyleFor, usesNativeFrame } from './title-bar.js';
 import { withAbsoluteIcon } from './window-icon.js';
 import { offerUpdate } from './update-offer.js';
-import { UPDATE_ADDRESS } from './update-address.js';
+import { updateAddress } from './update-address.js';
 import { installedVersion, readVersionFile, showUpdateOffer } from './update-notifier.js';
 import { machinePlatformKey } from '../../../../update/update-check.mjs';
+
+// The address is read once at module load, through updateAddress().
+const versionFile = updateAddress(process.env);
 
 class JawataElectronMainApplication extends ElectronMainApplication {
   getTitleBarStyle(config) {
@@ -35,11 +39,11 @@ decorate(injectable(), JawataElectronMainApplication);
 class JawataUpdateContribution {
   onStart() {
     offerUpdate({
-      installedVersion: installedVersion(),
+      installedVersion: installedVersion({ app }),
       platform: machinePlatformKey(),
-      versionFile: UPDATE_ADDRESS,
+      versionFile,
       read: readVersionFile,
-      notify: showUpdateOffer,
+      notify: (offer) => showUpdateOffer(offer, { dialog, shell }),
     }).catch(() => {});
   }
 }
