@@ -286,6 +286,30 @@ test('the prerequisite drive is not passed to reportLine: its loop drives the re
   assert.doesNotMatch(loop, /reportLine\(/, 'the loop prints nothing');
 });
 
+// The java-dap-* readings drive add-source-path first, silently, when the selection does not name it (28l S10c ide 18a).
+test('the driver imports dapPrerequisitesOf from ./java-commands-select.mjs', () => {
+  assert.match(SOURCE, /import \{[^}]*\bdapPrerequisitesOf\b[^}]*\} from '\.\/java-commands-select\.mjs'/);
+});
+
+test('runCommands calls dapPrerequisitesOf(SELECTED) after the step and before return result', () => {
+  const start = SOURCE.indexOf('async function runCommands(');
+  const body = SOURCE.slice(start, SOURCE.indexOf('/** The name the runtimes.ts rules', start));
+  const step = body.indexOf('const line = await effectReadingOf(');
+  const dap = body.indexOf('dapPrerequisitesOf(SELECTED)');
+  const end = body.indexOf('return result;');
+  assert.ok(dap > step, 'the dap prerequisite drive comes after the step line');
+  assert.ok(end > dap, 'the dap prerequisite drive comes before return result');
+});
+
+test('the dap prerequisite drive calls effectReadingOf and does not call reportLine', () => {
+  const start = SOURCE.indexOf('async function runCommands(');
+  const body = SOURCE.slice(start, SOURCE.indexOf('/** The name the runtimes.ts rules', start));
+  const dap = body.indexOf('dapPrerequisitesOf(SELECTED)');
+  const loop = body.slice(dap, body.indexOf('return result;', dap));
+  assert.match(loop, /effectReadingOf\(/, 'the loop drives the prerequisite reading');
+  assert.doesNotMatch(loop, /reportLine\(/, 'the loop prints nothing');
+});
+
 // The paste step waits for the text of the pasted file through pollPastedText (28l S10c run 9d: it read the file the moment it was listed).
 function pasteStepOf() {
   const start = SOURCE.indexOf("if (short === 'paste') {");

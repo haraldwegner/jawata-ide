@@ -56,6 +56,7 @@ export function parseOnly(argv) {
 
 // The readings that need another reading driven before them, by short name (the part after java-cmd-): list-source-paths and
 // remove-source-path read the source paths that add-source-path adds, so that one is driven first when the selection leaves it out.
+// The java-dap-* readings need add-source-path too, through dapPrerequisitesOf below, since the debugger needs the project loaded.
 export const PREREQUISITES = {
   'list-source-paths': ['add-source-path'],
   'remove-source-path': ['add-source-path'],
@@ -67,4 +68,13 @@ export function prerequisitesOf(short, selected) {
   if (selected === null) return [];
   if (!Object.hasOwn(PREREQUISITES, short)) return [];
   return PREREQUISITES[short].filter((prerequisite) => !selected.includes(`java-cmd-${prerequisite}`));
+}
+
+// The prerequisites a selection of java-dap-* readings needs: add-source-path, once, unless the selection names it itself. A full run
+// (selected null) and a selection with no java-dap-* name answer none.
+export function dapPrerequisitesOf(selected) {
+  if (selected === null) return [];
+  if (!selected.some((name) => name.startsWith('java-dap-'))) return [];
+  if (selected.includes('java-cmd-add-source-path')) return [];
+  return ['add-source-path'];
 }

@@ -43,7 +43,7 @@ import {
   runtimeReading, sourcePathsAnswerReading, symbolsReading, bridgeRestartReading, errorToastReading, waitForNewToast,
 } from './java-commands-reads.mjs';
 import { runDapChecks, writeDebugFiles } from './java-commands-dap.mjs';
-import { parseOnly, prerequisitesOf } from './java-commands-select.mjs';
+import { dapPrerequisitesOf, parseOnly, prerequisitesOf } from './java-commands-select.mjs';
 import { prepareFormatterFixture, runFormatterSetting } from './java-setting-formatter.mjs';
 import { prepareAnnotationFixture, runAnnotationSetting } from './java-setting-annotation.mjs';
 import { runRuntimesSetting } from './java-setting-runtimes.mjs';
@@ -407,6 +407,17 @@ async function runCommands(page, folders, say, ctx) {
       const text = String(error.message ?? error).slice(0, 160);
       await reportLine(page, short, `FAIL ${short}: ${text}`);
       result.push(false);
+    }
+  }
+  // the java-dap-* readings need add-source-path loaded first: driven silently, once, before the run's readings end
+  for (const prerequisite of dapPrerequisitesOf(SELECTED)) {
+    if (driven.has(prerequisite)) continue;
+    driven.add(prerequisite);
+    const entry = PALETTE.find(([name]) => name === prerequisite);
+    try {
+      await effectReadingOf({ short: prerequisite, title: entry?.[1], page, folders, ctx });
+    } catch {
+      // the debugger readings go on: a missing session is theirs to report
     }
   }
   return result;

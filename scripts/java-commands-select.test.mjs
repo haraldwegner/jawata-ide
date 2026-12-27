@@ -1,8 +1,37 @@
 // Tests for scripts/java-commands-select.mjs: the --only argument of the Java command window check.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_READ_NAMES, parseOnly, prerequisitesOf } from './java-commands-select.mjs';
+import { ALL_READ_NAMES, dapPrerequisitesOf, parseOnly, prerequisitesOf } from './java-commands-select.mjs';
 import { JAVA_COMMAND_SHORTS } from './java-commands-reads.mjs';
+
+// A java-dap-* reading needs add-source-path driven first, once, unless the selection names it or the selection is null.
+test('a java-dap-* name alone gives the add-source-path prerequisite', () => {
+  assert.deepEqual(dapPrerequisitesOf(['java-dap-pause']), ['add-source-path']);
+});
+
+test('two java-dap-* names give the add-source-path prerequisite once, not twice', () => {
+  assert.deepEqual(dapPrerequisitesOf(['java-dap-pause', 'java-dap-terminate']), ['add-source-path']);
+});
+
+test('a selection that names java-cmd-add-source-path gives no dap prerequisite', () => {
+  assert.deepEqual(dapPrerequisitesOf(['java-dap-pause', 'java-cmd-add-source-path']), []);
+});
+
+test('a full run (selected null) gives no dap prerequisite', () => {
+  assert.deepEqual(dapPrerequisitesOf(null), []);
+});
+
+test('a selection with no java-dap-* name gives no dap prerequisite', () => {
+  assert.deepEqual(dapPrerequisitesOf(['java-cmd-compile', 'java-setting-runtimes']), []);
+});
+
+test('each of the six java-dap-* names alone gives the add-source-path prerequisite', () => {
+  const dapNames = ALL_READ_NAMES.filter((name) => name.startsWith('java-dap-'));
+  assert.equal(dapNames.length, 6);
+  for (const name of dapNames) {
+    assert.deepEqual(dapPrerequisitesOf([name]), ['add-source-path'], name);
+  }
+});
 
 test('no argument gives selected null', () => {
   assert.deepEqual(parseOnly([]), { ok: true, selected: null });
