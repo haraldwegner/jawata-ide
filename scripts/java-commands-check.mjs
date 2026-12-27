@@ -21,7 +21,7 @@
 //  - the snippets prefix is read from snippets/java.json of the copy (the first prefix in that file).
 //  - the debug port is a free port chosen at start and waited for up to 120000 ms (window-profile.mjs freePort and waitForDebugPort).
 import { execFileSync, spawn } from 'node:child_process';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchArgumentsWithPlugins, lspRequestBytes, lspNotificationBytes, lspAnswerOf, mavenAsksPlan, mavenAnswerSettled, javaProgramPath, pickerAnswerPath, acceptButtonLabelled } from './java-maven-reads.mjs';
@@ -466,17 +466,25 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
     return moduleInfoReading({ files, moduleText });
   }
   if (short === 'paste') {
+    // One paste only, the palette command's; the file read is the one that paste made.
     const copied = join(PROJECT, 'demo-paste-src', 'Pasted.java');
     const before = readFileSync(copied, 'utf8');
     await clickExplorerNode(page, 'Pasted.java');
     await pressChord(page, 'Control+C');
     await sleep(WAIT.settleMs);
     await clickExplorerNode(page, 'b');
-    await pressChord(page, 'Control+V');
-    await sleep(WAIT.settleMs);
+    const bFolder = join(PROJECT, 'src', 'main', 'java', 'demo', 'b');
+    const javaBefore = readdirSync(bFolder).filter(name => name.endsWith('.java'));
     await runPalette(page, title);
-    const pastedPath = join(PROJECT, 'src', 'main', 'java', 'demo', 'b', 'Pasted.java');
-    const after = await pollFile(pastedPath, 15000);
+    const polled = await pollUntil({
+      read: async () => readdirSync(bFolder).filter(name => name.endsWith('.java') && !javaBefore.includes(name)),
+      accept: (added) => added.length > 0,
+      sleep,
+      pollMs: WAIT.pollMs,
+      limitMs: WAIT.docMs,
+    });
+    const added = polled.value;
+    const after = added.length > 0 ? readFileSync(join(bFolder, added[0]), 'utf8') : '';
     return pasteReading({ before, after, targetPackage: 'demo.b' });
   }
   throw new Error(`no effect reading for ${short}`);

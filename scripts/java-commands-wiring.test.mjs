@@ -36,9 +36,9 @@ test('the source holds no direct keyboard press of a Control chord', () => {
   assert.equal(source.includes("page.keyboard.press('Control+"), false);
 });
 
-test('the source presses Control+C, Control+V, Control+P and Control+Space through pressChord', () => {
+test('the source presses Control+C, Control+P and Control+Space through pressChord and no Control+V (the paste is the palette command\'s alone)', () => {
   assert.ok(source.includes("pressChord(page, 'Control+C')"));
-  assert.ok(source.includes("pressChord(page, 'Control+V')"));
+  assert.equal(source.includes("pressChord(page, 'Control+V')"), false);
   assert.ok(source.includes("pressChord(page, 'Control+P')"));
   assert.ok(source.includes("pressChord(page, 'Control+Space')"));
 });

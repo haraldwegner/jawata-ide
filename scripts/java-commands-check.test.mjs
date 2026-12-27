@@ -371,11 +371,18 @@ test('add-runtime types into the pop-up with the page keyboard and reads the set
   assert.doesNotMatch(SOURCE, /page\.evaluate\([^)]*(setValue|dispatchEvent)/);
 });
 
-test('paste copies with Control+C, pastes with Control+V into demo/b and reads the pasted file from disk', () => {
-  assert.match(SOURCE, /pasteReading\(/);
-  assert.match(SOURCE, /Control\+C/);
-  assert.match(SOURCE, /Control\+V/);
-  assert.match(SOURCE, /demo', 'b', 'Pasted\.java'/);
+test('paste makes exactly one paste, the palette command\'s, and reads the Java file that paste made in demo/b', () => {
+  const start = SOURCE.indexOf("if (short === 'paste') {");
+  const end = SOURCE.indexOf('throw new Error(`no effect reading for', start);
+  assert.ok(start > 0 && end > start, 'the paste step is in SOURCE');
+  const step = SOURCE.slice(start, end);
+  assert.match(step, /pasteReading\(/);
+  assert.match(step, /Control\+C/);
+  assert.doesNotMatch(step, /Control\+V/);
+  assert.equal(step.split('runPalette(page, title)').length - 1, 1);
+  assert.match(step, /readdirSync/);
+  assert.match(step, /'demo', 'b'/);
+  assert.doesNotMatch(step, /join\([^)]*'demo', 'b', 'Pasted\.java'/);
 });
 
 test('snippets open Hello.java through quick open before the snippet is typed', () => {
