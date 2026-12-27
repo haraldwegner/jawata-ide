@@ -227,41 +227,99 @@ test('driveFunctionBreakpoints types demo.a.Loop.main and the file no longer nam
 });
 
 // run 9e pause: a page stand-in that answers the Pause lookup by its pattern, the stack-frame and error checks by their source text.
-function pausePage({ pauseAt, stackFrame }) {
+// run 9h pause: mainAt is the thread-row lookup at which the row main is listed (null: never); frameAfterClick is the click count from which a
+// stack frame is drawn (null: never); pauseGoneAfterClick is the click count from which the Pause control is no longer on the page (null: never).
+function pausePage({ pauseAt, mainAt = 1, frameAfterClick, pauseGoneAfterClick = null }) {
   const clicks = [];
+  const listedAtClick = [];
   let pauseLookups = 0;
+  let threadLookups = 0;
+  const mainListed = () => mainAt !== null && threadLookups >= mainAt;
   const page = {
     clicks,
+    listedAtClick,
     async evaluate(fn, pattern) {
       if (pattern === '^Pause') {
         pauseLookups += 1;
-        return pauseAt !== null && pauseLookups >= pauseAt ? { x: 10, y: 20 } : null;
+        const gone = pauseGoneAfterClick !== null && clicks.length >= pauseGoneAfterClick;
+        return pauseAt !== null && pauseLookups >= pauseAt && !gone ? { x: 10, y: 20 } : null;
       }
-      if (fn.toString().includes('theia-debug-stack-frame')) { return stackFrame; }
+      if (fn.toString().includes('theia-debug-thread')) {
+        threadLookups += 1;
+        return mainListed();
+      }
+      if (fn.toString().includes('theia-debug-stack-frame')) {
+        return frameAfterClick !== null && clicks.length >= frameAfterClick;
+      }
       return '';
     },
-    mouse: { async click(x, y) { clicks.push([x, y]); } },
+    mouse: { async click(x, y) { listedAtClick.push(mainListed()); clicks.push([x, y]); } },
   };
   return page;
 }
 
 test('run 9e pause: drivePause waits for the Pause control, clicks it, and answers ok when a stack frame shows', async () => {
-  const page = pausePage({ pauseAt: 3, stackFrame: true });
+  const page = pausePage({ pauseAt: 3, frameAfterClick: 1 });
   const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: WAIT });
   assert.deepEqual(page.clicks, [[10, 20]], 'the Pause control was not clicked once at its point');
   assert.equal(outcome.ok, true);
 });
 
 test('run 9e pause: drivePause answers notBuilt and never clicks when no Pause control ever shows', async () => {
-  const page = pausePage({ pauseAt: null, stackFrame: true });
+  const page = pausePage({ pauseAt: null, frameAfterClick: 1 });
   const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: { settleMs: 1, pollMs: 1, docMs: 30 } });
   assert.deepEqual(outcome, { notBuilt: true });
   assert.equal(page.clicks.length, 0, 'a control was clicked');
 });
 
 test('run 9e pause: drivePause answers ok false with the no stack frame detail when the Pause control shows but no frame is drawn', async () => {
-  const page = pausePage({ pauseAt: 1, stackFrame: false });
+  const page = pausePage({ pauseAt: 1, frameAfterClick: null });
   const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: { settleMs: 1, pollMs: 1, docMs: 30 } });
   assert.equal(outcome.ok, false);
-  assert.equal(outcome.detail, 'no stack frame drawn after the pause');
+  assert.equal(page.clicks.length, 2, 'Pause was not clicked twice');
+  assert.equal(outcome.detail, 'no stack frame drawn after the pause (Pause clicked 2 times)');
+});
+
+test('run 9h pause: drivePause clicks no Pause before the thread row main is listed', async () => {
+  const page = pausePage({ pauseAt: 1, mainAt: 3, frameAfterClick: 1 });
+  await dapModule.drivePause({ page, sleep: noSleep, wait: WAIT });
+  assert.equal(page.listedAtClick.length >= 1, true, 'Pause was not clicked');
+  assert.equal(page.listedAtClick[0], true, 'the first Pause click came before the thread row main was listed');
+});
+
+test('run 9h pause: drivePause answers ok true with one click when a frame shows after the first click', async () => {
+  const page = pausePage({ pauseAt: 1, frameAfterClick: 1 });
+  const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: WAIT });
+  assert.equal(outcome.ok, true);
+  assert.equal(page.clicks.length, 1, 'Pause was not clicked exactly once');
+});
+
+test('run 9h pause: drivePause answers ok true with two clicks when the frame shows only after the second click', async () => {
+  const page = pausePage({ pauseAt: 1, frameAfterClick: 2 });
+  const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: WAIT });
+  assert.equal(outcome.ok, true);
+  assert.equal(page.clicks.length, 2, 'Pause was not clicked exactly twice');
+});
+
+test('run 9h pause: drivePause answers ok false with the two clicks detail when no frame is ever drawn', async () => {
+  const page = pausePage({ pauseAt: 1, frameAfterClick: null });
+  const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: { settleMs: 1, pollMs: 1, docMs: 30 } });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.detail, 'no stack frame drawn after the pause (Pause clicked 2 times)');
+  assert.equal(page.clicks.length, 2, 'Pause was not clicked exactly twice');
+});
+
+test('run 9h pause: drivePause still clicks Pause when the thread row main is never listed, and answers ok when the frame shows', async () => {
+  const page = pausePage({ pauseAt: 1, mainAt: null, frameAfterClick: 1 });
+  const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: { settleMs: 1, pollMs: 1, docMs: 30 } });
+  assert.equal(page.clicks.length, 1, 'Pause was not clicked once');
+  assert.equal(outcome.ok, true);
+});
+
+test('run 9h pause: drivePause answers ok false with the one click detail when the Pause control is gone before the second click', async () => {
+  const page = pausePage({ pauseAt: 1, frameAfterClick: null, pauseGoneAfterClick: 1 });
+  const outcome = await dapModule.drivePause({ page, sleep: noSleep, wait: { settleMs: 1, pollMs: 1, docMs: 30 } });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.detail, 'no stack frame drawn after the pause (Pause clicked 1 times)');
+  assert.equal(page.clicks.length, 1, 'Pause was clicked more than once');
 });

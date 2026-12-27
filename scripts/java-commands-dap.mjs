@@ -73,13 +73,22 @@ export async function drivePause({ page, sleep, wait }) {
   // the Debug view draws its toolbar a moment after the session starts, so the Pause control is awaited before the click
   const shown = await until(async () => (await findControl(page, '^Pause')) !== null, wait, sleep);
   if (shown === null) { return { notBuilt: true }; }
+  // run 9h: a pause sent before the debuggee's launch handshake is refused by the engine, so the thread row main is awaited before the click
+  await until(() => page.evaluate(() => [...document.querySelectorAll('.theia-debug-thread .label')].some(e => (e.textContent ?? '').trim() === 'main')), wait, sleep);
   const point = await clickControl(page, '^Pause');
   if (point === null) { return { notBuilt: true }; }
+  let clicks = 1;
   await sleep(wait.settleMs);
-  const seen = await until(() => page.evaluate(() => document.querySelectorAll('.theia-debug-stack-frame').length > 0), wait, sleep);
+  const stackFrameDrawn = () => page.evaluate(() => document.querySelectorAll('.theia-debug-stack-frame').length > 0);
+  let seen = await until(stackFrameDrawn, wait, sleep);
+  if (!seen && await clickControl(page, '^Pause') !== null) {
+    clicks += 1;
+    await sleep(wait.settleMs);
+    seen = await until(stackFrameDrawn, wait, sleep);
+  }
   const error = await errorTextOf(page);
   if (error) { return { ok: false, detail: error, point }; }
-  return seen ? { ok: true, detail: 'the call stack shows a frame of the paused thread', point } : { ok: false, detail: 'no stack frame drawn after the pause', point };
+  return seen ? { ok: true, detail: 'the call stack shows a frame of the paused thread', point } : { ok: false, detail: `no stack frame drawn after the pause (Pause clicked ${clicks} times)`, point };
 }
 
 /**
