@@ -269,6 +269,50 @@ test('chat-seats-skills: an empty opened list fails', () => {
   assert.match(chatSeatsSkillsReading({ listText: '' }), /^READ chat-seats-skills: FAIL /);
 });
 
+// The text the failing window run read: about 20 lines of tab and newline first, then the list, with its headings upper case as the page shows them.
+const RUN_LIST = [
+  '0 agents working',
+  'principal (/main)',
+  'waiting for you',
+  'stand-in',
+  'History',
+  'Disconnect',
+  'SEATS',
+  '/stand-in-seat-a',
+  'The stand-in seat stand-in-seat-a.',
+  '/stand-in-seat-b',
+  'The stand-in seat stand-in-seat-b.',
+  'SKILLS',
+  '/stand-in-skill-a',
+  'The stand-in skill stand-in-skill-a.',
+].join('\n');
+const WHITESPACE_LEAD = '\t\n'.repeat(20);
+
+test('chat-seats-skills: the list of the failing run, upper-case headings after a whitespace lead, reads ok', () => {
+  assert.equal(chatSeatsSkillsReading({ listText: `${WHITESPACE_LEAD}${RUN_LIST}` }), 'READ chat-seats-skills: ok');
+});
+
+test('chat-seats-skills: the same list cut before its SKILLS line fails naming Seats as the heading found', () => {
+  const cut = RUN_LIST.slice(0, RUN_LIST.indexOf('SKILLS'));
+  const bad = chatSeatsSkillsReading({ listText: `${WHITESPACE_LEAD}${cut}` });
+  assert.match(bad, /^READ chat-seats-skills: FAIL the opened list holds Seats,/);
+});
+
+test('chat-seats-skills: a list of agent lines with no heading fails saying it holds none', () => {
+  const bad = chatSeatsSkillsReading({ listText: '0 agents working\nprincipal (/main)\nwaiting for you' });
+  assert.match(bad, /^READ chat-seats-skills: FAIL the opened list holds none,/);
+});
+
+test('chat-seats-skills: seat and skill inside names, with no heading, fails', () => {
+  const bad = chatSeatsSkillsReading({ listText: '/stand-in-seat-a The stand-in seat stand-in-seat-a. /stand-in-skill-a' });
+  assert.match(bad, /^READ chat-seats-skills: FAIL /);
+});
+
+test('chat-seats-skills: a whitespace-led list fails showing its words, not its leading whitespace', () => {
+  const bad = chatSeatsSkillsReading({ listText: `\n\t\n\n0 agents working` });
+  assert.ok(bad.includes('it reads 0 agents working'), bad);
+});
+
 test('ai-check: the driver names chatSeatsSkillsReading and the list button title', () => {
   const source = readFileSync(join(here, 'ai-check.mjs'), 'utf8');
   assert.ok(source.includes('chatSeatsSkillsReading'), 'ai-check.mjs does not name chatSeatsSkillsReading');

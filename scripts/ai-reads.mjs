@@ -88,14 +88,17 @@ export function chatReading({ tabTitles, frameText }) {
 // shows when the agent sent no commands (InputArea.tsx line 293) is always a FAIL.
 const NO_COMMANDS_SENTENCE = 'The agent sent no commands for this session, so there is nothing to pick here.';
 
+// A heading counts whatever the letter case: the page shows the headings upper case (SEATS, SKILLS) through CSS. The FAIL line shows the
+// text with every run of whitespace collapsed to one space and trimmed, so a whitespace-led text shows its words.
 export function chatSeatsSkillsReading({ listText }) {
   if (listText.includes(NO_COMMANDS_SENTENCE)) {
     return `READ chat-seats-skills: FAIL the opened list says "${NO_COMMANDS_SENTENCE}"`;
   }
-  const headings = ['Seats', 'Skills'].filter((heading) => new RegExp(`\\b${heading}\\b`).test(listText));
+  const headings = ['Seats', 'Skills'].filter((heading) => new RegExp(`\\b${heading}\\b`, 'i').test(listText));
   if (headings.length === 2) return 'READ chat-seats-skills: ok';
   const found = headings.length === 0 ? 'none' : headings.join(' and ');
-  return `READ chat-seats-skills: FAIL the opened list holds ${found}, it reads ${listText.slice(0, 160)}`;
+  const shown = listText.replace(/\s+/g, ' ').trim().slice(0, 160);
+  return `READ chat-seats-skills: FAIL the opened list holds ${found}, it reads ${shown}`;
 }
 
 /**

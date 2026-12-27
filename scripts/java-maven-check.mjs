@@ -3,32 +3,38 @@
 // (pom.xml and src/main/java/Hello.java) as its workspace. It prints one READ line per point:
 //  - READ java-maven-views: the Explorer parts hold the Java Projects view and the Maven view (mavenViewsReading);
 //  - READ java-create-project: the palette command Create Java Project writes pom.xml into a new folder and the project name is shown
-//    (createProjectReading); a step that cannot be driven prints FAIL with the step named, and not a NOT BUILT line;
+//    (createProjectReading); the folder is answered in the Open pop-up the command opens after its four prompts;
 //  - READ java-welcome-offers: the welcome page text holds both offers (welcomeOffersReading);
 //  - READ java-removed-none: a second start with jawata-java left out of the plugins shows no Maven view, no offer and no palette
 //    command (removedNoneReading).
-// Exits 2 when the engine jar is missing or the app could not start, 1 on any FAIL, else 0.
+// Each point also prints `PICTURE <path>` (a screenshot in SHOTS, kept). A FAIL of java-removed-none prints up to 10 `DIAG removed-parts`
+// lines of the parts and the palette rows read. Exits 2 when the engine jar is missing, the app could not start or no java program is
+// found, 1 on any FAIL, else 0.
 // Written and syntax-checked, NOT run: the test manager runs it under the window lock.
 //
 // GUESSES (inferred, to be confirmed on the first run):
-//  - the engine: the setting jawataJava.server = { command: 'java', args: ['-jar', <JAWATA_ENGINE_JAR>, '--lsp'] } is the form that
+//  - the engine: the setting jawataJava.server = { command: <absolute java>, args: ['-jar', <JAWATA_ENGINE_JAR>, '--lsp'] }; the form that
 //    packages/vscode-java launch.ts (lines 28-38) reads; the key and its shape were not traced again in this hire.
-//  - the create step: the palette (F1) with the query Create Java Project and Enter; then the four prompts of createJavaProject.ts
-//    (lines 33-39) are answered with the fixed values below, each typed into the active box and confirmed with Enter, in this order.
-//  - the folder picker of the create command: the in-app Open pop-up of java-check.mjs (openFileThroughPopUp) is assumed; the
-//    path field is the first text box of the pop-up, typed and confirmed with Enter.
+//  - the plugins of the removed run: the app's `--plugins=local-dir:<folder>` argument is replaced by the copy's folder
+//    (launchArgumentsWithPlugins); the app reads only that argument (plugin-cli-contribution.js lines 54-58).
+//  - the create step: the palette (F1) with the query Create Java Project and Enter; then the four prompts of createProjectCommand.ts
+//    (showInputBox, in this order: group id, artifact id, version, Java version); each prompt box is prefilled, so the driver selects all
+//    (Control+A) and types the answer, then Enter. The answers are in CREATE_ANSWERS.
+//  - the folder of the create command: showOpenDialog (canSelectFolders, openLabel 'Create the project here'), answered in the in-app Open
+//    pop-up: the parent folder is typed in the path field (pickerAnswerPath), Enter, then the accept button is clicked.
 //  - the palette list of the removed run: the rows of `.quick-input-list .monaco-list-row`.
-//  - the welcome page text: the text of the page body after the welcome tab is opened by the palette query Get Started.
+//  - the welcome page: the palette query Welcome opens Theia's welcome page (getting-started-widget.js line 189 gives it that label);
+//    its card of the walkthrough jawataJava.start (titled WALKTHROUGH_TITLE) is clicked, and its steps are read after the click.
 //  - the parts: the view-part headers `.theia-view-container-part-header` (the selector of screens-check.mjs).
 //  - the removed run's plugins: the repository's plugins folder copied to /tmp/28l-java-maven/plugins-without-java with the folder
-//    jawata-java left out (fs.cpSync with a filter), and the window's --plugins=local-dir argument replaced by that copy.
+//    jawata-java left out (fs.cpSync with a filter), and the app's --plugins= argument pointing at that copy.
 import { spawn } from 'node:child_process';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading } from './java-maven-reads.mjs';
+import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath } from './java-maven-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
-import { commentsLaunchArguments } from './comments-reads.mjs';
+import { commentsLaunchArguments, readDialogs, readDialogButtons, dialogAction, pathFieldIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
 import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs';
 
@@ -36,13 +42,17 @@ const SHOTS = '/tmp/28l-java-maven';
 const FOLDER = join(SHOTS, 'maven-folder');
 const NEW_FOLDER_PARENT = join(SHOTS, 'created');
 const PROJECT_NAME = 'demo-maven';
-// The fixed answers to the four prompts of the create command (createJavaProject.ts lines 33-39, in that order).
-const CREATE_ANSWERS = [PROJECT_NAME, 'org.example', PROJECT_NAME, '1.0.0'];
+// The fixed answers to the four prompts of the create command, in the order the prompts come (createProjectCommand.ts lines 33-39):
+// group id, artifact id, version, Java version. The artifact id is the project's name; the new folder is <parent>/<artifact id>.
+const CREATE_ANSWERS = ['org.example', PROJECT_NAME, '1.0.0', '21'];
 const DEBUG_PORT = 9349;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, paletteMs: 15000, pollMs: 500 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, paletteMs: 15000, pollMs: 500, docMs: 15000, dialogMs: 1500, portFreeMs: 30000, welcomeMs: 15000 };
+// The palette query that opens Theia's welcome page, and the title of the walkthrough card of jawataJava.start on that page (manifest line 34).
+const WELCOME_QUERY = 'Welcome';
+const WALKTHROUGH_TITLE = 'Get started with jawata Java';
 const PART_SELECTOR = '.theia-view-container-part-header';
 const LIST_ROW_SELECTOR = '.quick-input-list .monaco-list-row';
 
@@ -72,6 +82,57 @@ function pluginsWithoutJava() {
   return target;
 }
 
+// The boxes of the elements of a selector and the mouse click at a box's centre (the Theia dialogs react to the mouse, as in java-check.mjs).
+const boxesOf = (page, selector) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => {
+  const b = e.getBoundingClientRect();
+  return { text: (e.innerText || e.textContent || '').trim(), x: b.x, y: b.y, width: b.width, height: b.height };
+}), selector);
+const clickBox = (page, box) => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+/**
+ * Answers the Open pop-up that the create command opens for its folder, the way java-check.mjs's openFileThroughPopUp drives it: the
+ * location toggle is opened when the pop-up shows it, the path field is focused, the parent folder is typed (pickerAnswerPath), Enter
+ * is pressed, then the accept button is clicked and the pop-up must close. A step that does not finish throws, naming it.
+ */
+async function openFolderInPopUp(page, parent) {
+  const waitStep = async (check, step) => {
+    const until = Date.now() + WAIT.docMs;
+    while (Date.now() < until) {
+      if (await check()) return;
+      await sleep(WAIT.settleMs);
+    }
+    throw new Error(`the folder pop-up step did not finish: ${step}`);
+  };
+  await waitStep(async () => {
+    const modals = await readDialogs(page);
+    const action = dialogAction(modals);
+    if (action === 'toggle') {
+      await page.click('.theia-LocationInputToggle');
+      await sleep(WAIT.settleMs);
+      return false;
+    }
+    if (action === 'type') {
+      await page.focus(pathFieldIn(modals));
+      return true;
+    }
+    return false;
+  }, 'the folder pop-up path field');
+  await page.keyboard.down('Control');
+  await page.keyboard.press('a');
+  await page.keyboard.up('Control');
+  await page.keyboard.type(pickerAnswerPath(parent, PROJECT_NAME));
+  await sleep(WAIT.settleMs);
+  await page.keyboard.press('Enter');
+  await sleep(WAIT.dialogMs);
+  let accept = null;
+  await waitStep(async () => {
+    accept = acceptButtonIn(await readDialogButtons(page));
+    return accept !== null;
+  }, 'the accept button of the folder pop-up');
+  await page.mouse.click(accept.x, accept.y);
+  await waitStep(async () => dialogClosed(await readDialogs(page)), 'the folder pop-up to close');
+}
+
 /** The text of the Explorer parts and the page body of the window. */
 async function partsOf(page) {
   return page.evaluate((selector) => [...document.querySelectorAll(selector)].map((e) => e.textContent.trim()), PART_SELECTOR);
@@ -92,16 +153,60 @@ async function paletteMatches(page, query) {
   return rows;
 }
 
-/** One start of the app with the given plugin argument; the app is stopped in the finally of the caller. */
-async function startApp({ folders, standIn, workspace, pluginsDir, engineJar, handoffDir }) {
+/** The palette runs a command: F1, the query typed, Enter. */
+async function runPaletteCommand(page, query) {
+  await page.keyboard.press('F1');
+  await sleep(WAIT.settleMs);
+  await page.keyboard.type(query);
+  await sleep(WAIT.settleMs);
+  await page.keyboard.press('Enter');
+  await sleep(WAIT.startMs);
+}
+
+/** The text of the window's page body, polled every WAIT.pollMs until it holds `text` or WAIT.welcomeMs has passed; returns the last read. */
+async function waitForBody(page, text, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  let body = await bodyTextOf(page);
+  while (!body.includes(text) && Date.now() < until) {
+    await sleep(WAIT.pollMs);
+    body = await bodyTextOf(page);
+  }
+  return body;
+}
+
+/** Clicks the smallest element whose own text is `text` (the walkthrough card's title); false when no element has it. */
+async function clickByOwnText(page, text) {
+  const box = await page.evaluate((wanted) => {
+    const matches = [...document.querySelectorAll('body *')].filter((e) => e.textContent.trim() === wanted);
+    if (matches.length === 0) return null;
+    const smallest = matches[matches.length - 1];
+    const r = smallest.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  }, text);
+  if (box === null) return false;
+  await page.mouse.click(box.x, box.y);
+  return true;
+}
+
+/** A screenshot of the window named for its point; a failure prints a line outside the READ lines and changes nothing else. */
+async function picture(page, point) {
+  const path = join(SHOTS, `java-maven-${point}.png`);
+  try {
+    await page.screenshot({ path });
+    console.log(`PICTURE ${path}`);
+  } catch (error) {
+    console.log(`java-maven check: no picture for ${point}: ${error.message}`);
+  }
+}
+
+/** One start of the app; the plugins folder of the run is set by its --plugins= argument (null keeps the repository's plugins). */
+async function startApp({ folders, standIn, workspace, pluginsDir, engineJar, javaCommand }) {
   const configDir = join(folders.home, '.theia');
   mkdirSync(configDir, { recursive: true });
-  const settings = { 'jawataJava.server': { command: 'java', args: ['-jar', engineJar, '--lsp'] } };
+  const settings = { 'jawataJava.server': { command: javaCommand, args: ['-jar', engineJar, '--lsp'] } };
   writeFileSync(join(configDir, 'settings.json'), JSON.stringify(settings));
   const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
-  const args = commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, workspace).map((arg) => (
-    arg.startsWith('--plugins=') && pluginsDir !== null ? `--plugins=local-dir:${pluginsDir}` : arg
-  ));
+  const args = launchArgumentsWithPlugins(commentsLaunchArguments(ROOT, DEBUG_PORT, folders.profile, workspace), pluginsDir);
   const logFd = openSync(join(SHOTS, `app-${basename(folders.home)}.log`), 'w');
   const child = spawn(ELECTRON, [...args, '--log-level=debug'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], env });
   closeSync(logFd);
@@ -112,11 +217,12 @@ async function startApp({ folders, standIn, workspace, pluginsDir, engineJar, ha
     if (Date.now() > until) throw new Error(`no debug port on ${DEBUG_URL} within ${WAIT.debugPortMs} ms`);
     await sleep(500);
   }
-  return { child, ended: () => ended, handoffDir };
+  return { child, ended: () => ended };
 }
 
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
+  mkdirSync(NEW_FOLDER_PARENT, { recursive: true });
   const engineJar = process.env.JAWATA_ENGINE_JAR || '';
   if (!engineJar || !existsSync(engineJar)) {
     console.log(`READ java-maven-views: FAIL no engine jar at ${engineJar}`);
@@ -133,6 +239,12 @@ async function main() {
     console.log(`java-maven check: no Electron binary at ${ELECTRON}; run npm install first`);
     return 2;
   }
+  // The app's PATH is the stand-in folder alone, so the setting names the absolute java program this process finds.
+  const javaCommand = javaProgramPath({ javaHome: process.env.JAVA_HOME, pathText: process.env.PATH, exists: existsSync });
+  if (javaCommand === null) {
+    console.log('READ java-maven-views: FAIL no java program found by JAVA_HOME or PATH');
+    return 1;
+  }
 
   const lines = [];
   const say = (line) => {
@@ -148,7 +260,7 @@ async function main() {
     const workspace = mavenFolder();
 
     // (1) the first start: the Maven folder; the two views, the create command, the welcome page.
-    const first = await startApp({ folders, standIn, workspace, pluginsDir: null, engineJar, handoffDir: null });
+    const first = await startApp({ folders, standIn, workspace, pluginsDir: null, engineJar, javaCommand });
     runs.push(first);
     const puppeteerBrowser = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
     const pages = await puppeteerBrowser.pages();
@@ -156,6 +268,7 @@ async function main() {
     await page.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
     await sleep(WAIT.startMs);
     say(mavenViewsReading({ parts: await partsOf(page) }));
+    await picture(page, 'views');
 
     try {
       await page.keyboard.press('F1');
@@ -164,9 +277,15 @@ async function main() {
       await page.keyboard.press('Enter');
       for (const answer of CREATE_ANSWERS) {
         await sleep(WAIT.settleMs);
+        // The prompt box is prefilled with its default: the value is selected, then replaced by the answer.
+        await page.keyboard.down('Control');
+        await page.keyboard.press('a');
+        await page.keyboard.up('Control');
         await page.keyboard.type(answer);
         await page.keyboard.press('Enter');
       }
+      await sleep(WAIT.settleMs);
+      await openFolderInPopUp(page, NEW_FOLDER_PARENT);
       await sleep(WAIT.paletteMs);
       const created = `${NEW_FOLDER_PARENT}/${PROJECT_NAME}`;
       const folderFiles = existsSync(created) ? [CREATE_PROJECT_FILE] : [];
@@ -174,21 +293,51 @@ async function main() {
     } catch (error) {
       say(`READ java-create-project: FAIL the create step could not be driven: ${error.message}`);
     }
+    await picture(page, 'create-project');
 
-    const welcomeText = await bodyTextOf(page);
+    // The welcome page: the palette opens Theia's welcome page, which shows the walkthrough card of jawataJava.start; the card is
+    // clicked and its steps are read.
+    await runPaletteCommand(page, WELCOME_QUERY);
+    const cardText = await waitForBody(page, WALKTHROUGH_TITLE, WAIT.welcomeMs);
+    let welcomeText = cardText;
+    if (cardText.includes(WALKTHROUGH_TITLE)) {
+      await clickByOwnText(page, WALKTHROUGH_TITLE);
+      welcomeText = await waitForBody(page, WALKTHROUGH_STEP_TITLES[0], WAIT.welcomeMs);
+    } else {
+      const collapsed = cardText.replace(/\s+/g, ' ').trim().slice(0, 600).replaceAll(': FAIL ', ' FAIL ');
+      console.log(`DIAG welcome-text: ${collapsed}`);
+    }
     say(welcomeOffersReading({ welcomeText }));
+    await picture(page, 'welcome-offers');
     await puppeteerBrowser.disconnect();
+
+    // The first app is stopped before the second starts, so the second start's debug port is its own; the port must be free first.
+    await stopApp(first.child, () => first.ended() !== null);
+    runs.length = 0;
+    const portUntil = Date.now() + WAIT.portFreeMs;
+    while (await debugPortAnswers()) {
+      if (Date.now() > portUntil) throw new Error(`the first app still answers ${DEBUG_URL} after ${WAIT.portFreeMs} ms`);
+      await sleep(WAIT.pollMs);
+    }
 
     // (2) the removed run: the second start with jawata-java left out of the plugins; no Maven view, no offer, no command.
     const pluginsDir = pluginsWithoutJava();
-    const second = await startApp({ folders: removedFolders, standIn, workspace, pluginsDir, engineJar, handoffDir: null });
+    const second = await startApp({ folders: removedFolders, standIn, workspace, pluginsDir, engineJar, javaCommand });
     runs.push(second);
     const browser2 = await puppeteer.default.connect({ browserURL: DEBUG_URL, defaultViewport: null });
     const page2 = (await browser2.pages())[0];
     await page2.waitForSelector('#theia-app-shell', { timeout: WAIT.shellMs });
     await sleep(WAIT.startMs);
-    const commandMatches = (await paletteMatches(page2, CREATE_PROJECT_TITLE)).filter((row) => row.includes(CREATE_PROJECT_TITLE));
-    say(removedNoneReading({ parts: await partsOf(page2), welcomeText: await bodyTextOf(page2), commandMatches }));
+    const parts2 = await partsOf(page2);
+    const rows2 = await paletteMatches(page2, CREATE_PROJECT_TITLE);
+    const commandMatches = rows2.filter((row) => row.includes(CREATE_PROJECT_TITLE));
+    const removedLine = removedNoneReading({ parts: parts2, welcomeText: await bodyTextOf(page2), commandMatches });
+    say(removedLine);
+    if (removedLine.includes(': FAIL ')) {
+      const diag = [...parts2.map((part) => `part ${part}`), ...rows2.map((row) => `row ${row}`)].slice(0, 10);
+      for (const line of diag) console.log(`DIAG removed-parts: ${line.replaceAll(': FAIL ', ' FAIL ')}`);
+    }
+    await picture(page2, 'removed-none');
     await browser2.disconnect();
 
     return lines.some((line) => line.includes(': FAIL ')) ? 1 : 0;

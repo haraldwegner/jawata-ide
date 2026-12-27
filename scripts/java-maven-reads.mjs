@@ -79,6 +79,64 @@ export function welcomeOffersReading({ welcomeText }) {
 }
 
 /**
+ * The launch arguments of one start of the app, with the plugins folder set by its `--plugins=` argument: a copy of args in which the
+ * argument that starts with `--plugins=` is replaced by `--plugins=local-dir:<pluginsDir>`; when none has that start, the argument is
+ * appended. With pluginsDir null (or an empty string) a plain copy. The app reads only this argument for its plugins folder
+ * (node_modules/@theia/plugin-ext/lib/main/node/plugin-cli-contribution.js lines 54-58), so the environment variable is not used.
+ *
+ * @param {string[]} args the launch arguments
+ * @param {string | null} pluginsDir the plugins folder of the run, or null for the arguments as they are
+ * @returns {string[]} a new array
+ */
+export function launchArgumentsWithPlugins(args, pluginsDir) {
+  const copy = [...args];
+  if (typeof pluginsDir !== 'string' || pluginsDir === '') return copy;
+  const value = `--plugins=local-dir:${pluginsDir}`;
+  const index = copy.findIndex((arg) => arg.startsWith('--plugins='));
+  if (index === -1) copy.push(value);
+  else copy[index] = value;
+  return copy;
+}
+
+/**
+ * The absolute path of the java program the setting's command must name: `<javaHome>/bin/java` when javaHome is a non-empty string and
+ * exists accepts that file; else the first `<dir>/java` over the `:`-separated directories of pathText that exists accepts; else null.
+ * The check takes javaHome from JAVA_HOME and pathText from PATH of its own process, because the app's PATH is the stand-in folder alone.
+ *
+ * @param {{ javaHome: string | undefined, pathText: string | undefined, exists: (path: string) => boolean }} input
+ * @returns {string | null}
+ */
+export function javaProgramPath({ javaHome, pathText, exists }) {
+  if (typeof javaHome === 'string' && javaHome !== '') {
+    const fromHome = `${javaHome}/bin/java`;
+    if (exists(fromHome)) return fromHome;
+  }
+  for (const dir of (pathText ?? '').split(':')) {
+    if (dir === '') continue;
+    const candidate = `${dir}/java`;
+    if (exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * The folder text typed into the Open pop-up for the create command: the parent folder exactly as given, with trailing slashes removed.
+ * The command writes into `<parent>/<artifactId>`, so the pop-up is answered with the parent. A relative parent throws: the pop-up
+ * needs an absolute path.
+ *
+ * @param {string} parent an absolute folder
+ * @param {string} projectName the artifact id, only for the message of a refusal
+ * @returns {string}
+ */
+export function pickerAnswerPath(parent, projectName) {
+  if (typeof parent !== 'string' || !parent.startsWith('/')) {
+    throw new Error(`the parent folder of ${projectName} must be absolute, it is ${parent}`);
+  }
+  return parent.replace(/\/+$/, '') || '/';
+}
+
+
+/**
  * The READ line of the removed run (jawata-java left out of the plugins): ok when no Maven view name is among the parts,
  * no welcome offer is in the welcome text, and the palette search found no command; else FAIL naming what still shows.
  *

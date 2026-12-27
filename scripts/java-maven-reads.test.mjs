@@ -13,6 +13,9 @@ import {
   createProjectReading,
   welcomeOffersReading,
   removedNoneReading,
+  launchArgumentsWithPlugins,
+  javaProgramPath,
+  pickerAnswerPath,
 } from './java-maven-reads.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -120,6 +123,85 @@ test('the exported names are the manifest texts, and the file names the command 
   for (const name of [...MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, ...WALKTHROUGH_STEP_TITLES]) {
     assert.ok(manifest.includes(name), `the manifest lacks ${name}`);
   }
+});
+
+test('launchArgumentsWithPlugins replaces the --plugins= argument with the given folder and keeps the others', () => {
+  assert.deepEqual(
+    launchArgumentsWithPlugins(['/r', '--plugins=local-dir:plugins', '--no-sandbox'], '/x/p'),
+    ['/r', '--plugins=local-dir:/x/p', '--no-sandbox'],
+  );
+});
+
+test('launchArgumentsWithPlugins with null gives a copy equal to the input', () => {
+  const args = ['/r', '--plugins=local-dir:plugins'];
+  const result = launchArgumentsWithPlugins(args, null);
+  assert.deepEqual(result, args);
+  assert.notEqual(result, args);
+});
+
+test('launchArgumentsWithPlugins appends the --plugins= argument when none is given', () => {
+  const result = launchArgumentsWithPlugins(['/r', '--no-sandbox'], '/x/p');
+  assert.equal(result[result.length - 1], '--plugins=local-dir:/x/p');
+});
+
+test('javaProgramPath takes the java of JAVA_HOME when that file exists', () => {
+  assert.equal(javaProgramPath({ javaHome: '/opt/jdk', pathText: '', exists: (p) => p === '/opt/jdk/bin/java' }), '/opt/jdk/bin/java');
+});
+
+test('javaProgramPath takes the first java over PATH when JAVA_HOME is empty', () => {
+  assert.equal(
+    javaProgramPath({ javaHome: '', pathText: '/usr/local/bin:/usr/bin', exists: (p) => p === '/usr/bin/java' }),
+    '/usr/bin/java',
+  );
+});
+
+test('javaProgramPath answers null when no java exists', () => {
+  assert.equal(javaProgramPath({ javaHome: '/opt/jdk', pathText: '/usr/bin', exists: () => false }), null);
+});
+
+test('the window driver starts the app with launchArgumentsWithPlugins and javaProgramPath, and names no THEIA_PLUGINS', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  assert.ok(text.includes('launchArgumentsWithPlugins'), 'the driver does not name launchArgumentsWithPlugins');
+  assert.ok(text.includes('javaProgramPath'), 'the driver does not name javaProgramPath');
+  assert.equal(text.includes('THEIA_PLUGINS'), false, 'the driver still names THEIA_PLUGINS');
+});
+
+test('the window driver stops the first app before the second start, and waits for the port to free', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  const stop = text.indexOf('stopApp(first.child');
+  const second = text.indexOf('startApp({ folders: removedFolders');
+  assert.ok(stop >= 0, 'the driver does not stop the first app');
+  assert.ok(second > stop, 'the second start comes before the first app is stopped');
+  assert.ok(text.includes('portFreeMs'), 'the driver does not wait for the port (portFreeMs)');
+});
+
+test('the window driver opens the welcome page with the Welcome query and the walkthrough card, not Get Started', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  for (const name of ['WELCOME_QUERY', 'WALKTHROUGH_TITLE', 'welcomeMs', 'DIAG welcome-text']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+  assert.equal(text.includes("'Get Started'"), false, 'the driver still opens the page with Get Started');
+});
+
+test('pickerAnswerPath is the parent folder as typed, with no trailing slash', () => {
+  assert.equal(pickerAnswerPath('/tmp/28l-java-maven/created', 'demo-maven'), '/tmp/28l-java-maven/created');
+  assert.equal(pickerAnswerPath('/tmp/x/', 'p'), '/tmp/x');
+});
+
+test('pickerAnswerPath throws for a relative parent', () => {
+  assert.throws(() => pickerAnswerPath('created', 'p'));
+});
+
+test('the window driver names pickerAnswerPath and the pop-up path field of java-check', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  assert.ok(text.includes('pickerAnswerPath'), 'the driver does not name pickerAnswerPath');
+  assert.ok(text.includes('pathFieldIn'), 'the driver does not name pathFieldIn, the path field of the pop-up');
+});
+
+test('the window driver prints PICTURE lines and DIAG removed-parts lines', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  assert.ok(text.includes('PICTURE'), 'the driver does not print PICTURE');
+  assert.ok(text.includes('DIAG removed-parts'), 'the driver does not print DIAG removed-parts');
 });
 
 test('the window driver names the readers and the app helpers, and the environment name of the engine jar', () => {

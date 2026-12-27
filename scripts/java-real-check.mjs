@@ -19,7 +19,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings } from './java-real-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -75,9 +75,18 @@ function javaFolder(root) {
   return dir;
 }
 
-/** The user settings that point the jawata-java extension at the real engine: java, the engine jar, and --lsp, as launch.ts requires. */
-function realServerSettings(jar) {
-  return { 'jawataJava.server': { command: 'java', args: ['-jar', jar, '--lsp'] } };
+/**
+ * A screenshot of the window into SHOTS as java-real-<point>.png, and a PICTURE line with its path. A failed screenshot prints
+ * its reason on the PICTURE line and changes no reading.
+ */
+async function shot(page, point) {
+  const path = join(SHOTS, `java-real-${point}.png`);
+  try {
+    await page.screenshot({ path });
+    console.log(`PICTURE ${path}`);
+  } catch (error) {
+    console.log(`PICTURE ${path} not taken: ${error.message}`);
+  }
 }
 
 // Clicks the first element whose own text is exactly `text`, with a double click when `twice` is set. Answers false when none is found.
@@ -116,6 +125,12 @@ async function main() {
     return 2;
   }
 
+  // The java program is found by this process (its own JAVA_HOME and PATH), not by the app's stand-in PATH, and given as an absolute path.
+  const javaPath = javaProgramPath({ javaHome: process.env.JAVA_HOME, pathText: process.env.PATH, exists: existsSync });
+  if (javaPath === null) {
+    console.log('READ java-real-one-server: FAIL no java program found by JAVA_HOME or PATH');
+    return 1;
+  }
   const folders = makeRunFolders('/tmp');
   const scratch = mkdtempSync('/tmp/java-real-check-');
   const opened = javaFolder(scratch);
@@ -128,7 +143,7 @@ async function main() {
     const standIn = makeStandInPath(folders.home);
     const configDir = join(folders.home, '.theia');
     mkdirSync(configDir, { recursive: true });
-    writeFileSync(join(configDir, 'settings.json'), JSON.stringify(realServerSettings(ENGINE_JAR)));
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify(realServerSettings(ENGINE_JAR, javaPath)));
     let env;
     try {
       assertNoRealAgent(standIn, standIn);
@@ -172,6 +187,9 @@ async function main() {
       list = processList();
     }
 
+    // What ran when the reading fails: up to 10 process lines that mention java, for the next run.
+    for (const line of list.split('\n').filter((l) => l.includes('java')).slice(0, 10)) console.log(`DIAG java-process: ${line}`);
+
     // Hello.java is opened by a double-click on its explorer row (a guess, see the top comment).
     await point(results, 'java-real-one-server', async () => {
       const opening = await clickText(page, '.theia-TreeNode, .theia-tree-node', 'Hello.java', true);
@@ -179,8 +197,11 @@ async function main() {
       if (!opening) return 'READ java-real-one-server: FAIL the explorer row Hello.java was not found to open it';
       return realServerReading({ processList: list, engineJar: ENGINE_JAR });
     });
+    await shot(page, 'one-server');
     await point(results, 'java-real-no-jdtls', async () => realNoJdtlsReading({ processList: list }));
+    await shot(page, 'no-jdtls');
     await point(results, 'java-real-colours', async () => realColoursReading({ tokenColours: await tokenColours(page) }));
+    await shot(page, 'colours');
 
     // The breakpoint is set in the gutter of the line that holds System.out.println, then the debug launch starts from the palette.
     await point(results, 'java-real-debug', async () => {
@@ -219,6 +240,7 @@ async function main() {
       }
       return realDebugReading({ stopped, frameText });
     });
+    await shot(page, 'debug');
   } catch (error) {
     results.push(`READ java-real-one-server: FAIL could not read: ${error.message}`);
   } finally {

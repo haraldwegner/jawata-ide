@@ -29,7 +29,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
 import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed } from './s10p-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -44,7 +44,7 @@ const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const STAND_IN = join(ROOT, 'scripts', 's10p-standin.mjs');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000 };
 const TAB_SELECTOR = 'button.tab';
 const SEATS_TAB = 'Seats';
 const SEAT_SWITCH_SELECTOR = '.seat-command';
@@ -203,11 +203,29 @@ async function main() {
       const seatNames = answersFor(handoffDir).seatsView.seats.map((seat) => seat.name);
       const tabText = await frameText(frame);
       say(seatsListReading({ tabText, seatNames }));
+      // One picture of the window as the Seats tab reads now; a failed screenshot changes nothing else.
+      const shot = join(SHOTS, 's10p-seats-tab.png');
+      try {
+        await page.screenshot({ path: shot });
+        say(`PICTURE ${shot}`);
+      } catch {
+        // No picture: the readings above stand.
+      }
 
       // (e) one seat change through its own switch; the stand-in engine refuses it, and the refusal is read in the row.
-      const switchButton = await frame.$(SEAT_SWITCH_SELECTOR);
+      // The switch is looked for in a wait: the seat rows are drawn once the seat list has come in, which can be after the tab click.
+      let switchButton = null;
+      const switchUntil = Date.now() + WAIT.switchMs;
+      while (switchButton === null && Date.now() < switchUntil) {
+        switchButton = await frame.$(SEAT_SWITCH_SELECTOR);
+        if (switchButton === null) await sleep(WAIT.pollMs);
+      }
       if (switchButton === null) {
-        say(`READ seats-refused-reason: FAIL no seat switch on the Seats tab, it reads ${tabText.slice(0, 160)}`);
+        const row = await frame.$('details.seat-row');
+        const rowHtml = row === null ? null : await row.evaluate((element) => element.outerHTML);
+        const tabNow = await frameText(frame);
+        for (const line of seatSwitchDiag({ rowHtml, tabText: tabNow })) say(line);
+        say(`READ seats-refused-reason: FAIL no seat switch on the Seats tab, it reads ${collapsed(tabNow, 160)}`);
       } else {
         await switchButton.click();
         await sleep(WAIT.settleMs);

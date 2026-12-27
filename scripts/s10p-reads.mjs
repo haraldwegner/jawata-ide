@@ -39,7 +39,32 @@ export function seatRefusedReading({ tabText, reason }) {
   if (tabText.includes(reason)) {
     return 'READ seats-refused-reason: ok';
   }
-  return `READ seats-refused-reason: FAIL the engine's reason ${reason} is not shown, the tab reads ${shown(tabText)}`;
+  return `READ seats-refused-reason: FAIL the engine's reason ${reason} is not shown, the tab reads ${collapsed(tabText, 160)}`;
+}
+
+/**
+ * The text with each whitespace run turned into one space, trimmed, and cut to `limit` characters.
+ *
+ * @param {string} text
+ * @param {number} limit
+ * @returns {string}
+ */
+export function collapsed(text, limit) {
+  return text.replace(/\s+/g, ' ').trim().slice(0, limit);
+}
+
+/**
+ * The DIAG lines for a seat switch that was not found: the first 600 characters of the seat row's HTML (collapsed), or a line
+ * saying no seat row is in the frame, and the Seats tab's text (collapsed and trimmed). No line carries the FAIL marker.
+ *
+ * @param {{ rowHtml: string | null, tabText: string }} input
+ * @returns {string[]}
+ */
+export function seatSwitchDiag({ rowHtml, tabText }) {
+  const rowLine = rowHtml === null
+    ? 'DIAG seat-row: no details.seat-row in the frame'
+    : `DIAG seat-row: ${collapsed(rowHtml, 600)}`;
+  return [rowLine, `DIAG seats-tab-text: ${collapsed(tabText, 600)}`];
 }
 
 /**

@@ -66,3 +66,32 @@ export function realDebugReading({ stopped, frameText }) {
   if (!/\bHello\b/.test(frameText)) return verdict('java-real-debug', `the paused frame does not name Hello: "${frameText.slice(0, 160)}"`);
   return verdict('java-real-debug', null);
 }
+
+/**
+ * The absolute path of the java program the engine is started with: `<javaHome>/bin/java` when JAVA_HOME is set and that file
+ * exists; else the first `<dir>/java` over the folders of PATH (split at `:`) that exists. Pure: `exists` is the file test.
+ *
+ * @param {{ javaHome: string | undefined, pathText: string | undefined, exists: (path: string) => boolean }} options
+ * @returns {string | null} the absolute java path, or null when no java file exists
+ */
+export function javaProgramPath({ javaHome, pathText, exists }) {
+  if (typeof javaHome === 'string' && javaHome !== '' && exists(`${javaHome}/bin/java`)) return `${javaHome}/bin/java`;
+  for (const dir of (pathText ?? '').split(':')) {
+    if (dir === '') continue;
+    const candidate = `${dir}/java`;
+    if (exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * The user settings that point the jawata-java extension at the real engine: the given java program (an absolute path, so the
+ * app's own PATH is not needed), the engine jar, and --lsp, as launch.ts requires.
+ *
+ * @param {string} jar the engine jar path
+ * @param {string} javaPath the absolute path of the java program
+ * @returns {{ 'jawataJava.server': { command: string, args: string[] } }} the settings object
+ */
+export function realServerSettings(jar, javaPath) {
+  return { 'jawataJava.server': { command: javaPath, args: ['-jar', jar, '--lsp'] } };
+}

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings } from './java-real-reads.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const JAR = '/tmp/28l-mcp-s6b/build/dist/target/dist/jawata.jar';
@@ -76,4 +76,46 @@ test('java-real-check.mjs names the readers, the launch helpers and the engine j
     assert.ok(source.includes(name), `java-real-check.mjs does not name ${name}`);
   }
   assert.ok(!source.includes('standInLauncherSource'), 'java-real-check.mjs still names the stand-in launcher');
+});
+
+test('realServerReading: a Java runtime line with an absolute java path naming the engine jar reads ok', () => {
+  const processList = '/usr/lib/jvm/jdk-21/bin/java -jar /x/jawata.jar --lsp';
+  assert.equal(realServerReading({ processList, engineJar: '/x/jawata.jar' }), 'READ java-real-one-server: ok');
+});
+
+test('javaProgramPath: the java of JAVA_HOME is taken when that file exists, even when PATH holds another java', () => {
+  const exists = (p) => p === '/opt/jdk/bin/java' || p === '/usr/bin/java';
+  assert.equal(javaProgramPath({ javaHome: '/opt/jdk', pathText: '/usr/bin', exists }), '/opt/jdk/bin/java');
+});
+
+test('javaProgramPath: with no JAVA_HOME the first PATH folder holding a java file is taken', () => {
+  const exists = (p) => p === '/usr/bin/java';
+  assert.equal(javaProgramPath({ javaHome: '', pathText: '/usr/local/bin:/usr/bin', exists }), '/usr/bin/java');
+});
+
+test('javaProgramPath: when no java exists the answer is null', () => {
+  assert.equal(javaProgramPath({ javaHome: '/opt/jdk', pathText: '/usr/bin', exists: () => false }), null);
+});
+
+test('realServerSettings: the command is the given java path and the args are -jar, the jar and --lsp', () => {
+  assert.deepEqual(realServerSettings('/x/jawata.jar', '/usr/bin/java'), {
+    'jawataJava.server': { command: '/usr/bin/java', args: ['-jar', '/x/jawata.jar', '--lsp'] },
+  });
+});
+
+test('java-real-check.mjs takes its settings from realServerSettings with the java program path, found by javaProgramPath', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(source.includes('javaProgramPath'), 'java-real-check.mjs does not name javaProgramPath');
+  assert.ok(source.includes('realServerSettings(ENGINE_JAR, javaPath)'), 'java-real-check.mjs does not call realServerSettings(ENGINE_JAR, javaPath)');
+});
+
+test('java-real-check.mjs prints the java process lines as DIAG and a PICTURE line per point', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(source.includes('DIAG java-process'), 'java-real-check.mjs does not name DIAG java-process');
+  assert.ok(source.includes('PICTURE'), 'java-real-check.mjs does not name PICTURE');
+});
+
+test('java-real-check.mjs no longer writes the bare command java', () => {
+  const source = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
+  assert.ok(!source.includes("command: 'java'"), 'java-real-check.mjs still writes command: java');
 });
