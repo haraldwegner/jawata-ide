@@ -38,6 +38,7 @@ import { parseOnly } from './java-commands-select.mjs';
 import { prepareFormatterFixture, runFormatterSetting } from './java-setting-formatter.mjs';
 import { prepareAnnotationFixture, runAnnotationSetting } from './java-setting-annotation.mjs';
 import { runRuntimesSetting } from './java-setting-runtimes.mjs';
+import { copyPlugins, startupPathsMissing } from './java-commands-startup.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SHOTS = '/tmp/28l-java-commands-check';
@@ -260,18 +261,7 @@ function missingFromCopy() {
   return missing;
 }
 
-/** Builds the copy of the plugins folder under SHOTS, with the extension parts taken from the chat source. */
-function copyPlugins(chatSource) {
-  rmSync(PLUGINS_COPY, { recursive: true, force: true });
-  cpSync(join(ROOT, 'plugins'), PLUGINS_COPY, { recursive: true });
-  const target = join(PLUGINS_COPY, 'jawata-java', 'extension');
-  rmSync(target, { recursive: true, force: true });
-  mkdirSync(target, { recursive: true });
-  const source = join(chatSource, 'packages', 'vscode-java');
-  for (const part of ['package.json', 'readme.md', 'snippets', 'dist']) {
-    cpSync(join(source, part), join(target, part), { recursive: true });
-  }
-}
+// The copy of the plugins folder and the check of its source paths are in java-commands-startup.mjs (a module a test can import).
 
 /** Fresh fixture folders under SHOTS: the Maven project, the second project, the paste source and the extra library folder. */
 function freshFixtures(javaCommand) {
@@ -490,7 +480,12 @@ async function main() {
     console.log(`FAIL java-commands-check: no engine jar at ${engineJar}`);
     return 2;
   }
-  copyPlugins(chatSource);
+  const absent = startupPathsMissing({ root: ROOT, chatSource });
+  if (absent.length > 0) {
+    console.log(`FAIL java-commands-check: cannot start, missing: ${absent.join(', ')}`);
+    return 2;
+  }
+  copyPlugins({ root: ROOT, chatSource, pluginsCopy: PLUGINS_COPY });
   const missing = missingFromCopy();
   if (missing.length > 0) {
     console.log(`FAIL java-commands-check: the built extension lacks ${missing.join(', ')}: run package-build for packages/vscode-java in /tmp/28l-chat-merge first`);
