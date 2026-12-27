@@ -201,6 +201,29 @@ export function sourcePathReading({ logText: rawText, folder }) {
   return `READ java-cmd-list-source-paths: FAIL the answer does not name ${folder}`;
 }
 
+/** The list reading from the engine's own answer: ok when one row of its sourcePaths names the folder, absolute or project-relative; FAIL otherwise, naming the rows. */
+export function sourcePathsAnswerReading({ answer, folder, projectRoot }) {
+  if (answer === undefined || answer === null) {
+    return cmdLine({ short: 'list-source-paths', ok: false, detail: 'no engine answer' });
+  }
+  if (answer.ok !== true) {
+    return cmdLine({ short: 'list-source-paths', ok: false, detail: `the engine refused: ${answer.message}` });
+  }
+  const trimmed = path => path.replace(/\/+$/, '');
+  const relative = projectRoot && folder.startsWith(`${projectRoot}/`) ? folder.slice(projectRoot.length + 1) : null;
+  const rows = Array.isArray(answer.sourcePaths) ? answer.sourcePaths : [];
+  const paths = rows
+    .map(row => (row !== null && typeof row === 'object' && typeof row.path === 'string' ? row.path : null))
+    .filter(path => path !== null);
+  const named = paths.some(path => trimmed(path) === folder || (relative !== null && trimmed(path) === relative));
+  if (named) {
+    return `READ java-cmd-list-source-paths: ok the source paths include ${folder}`;
+  }
+  const rowsText = paths.length ? paths.join(', ') : '(none)';
+  const redacted = rowsText.replace(/\b(token|key|secret|password)=\S*/gi, '$1=<redacted>').slice(0, 600);
+  return `READ java-cmd-list-source-paths: FAIL the engine's source paths do not name ${folder}; rows: ${redacted}`;
+}
+
 /** The debugger reading: NOT BUILT when no control was found, ok when the effect was seen with no error, FAIL quoting the error otherwise. */
 export function debuggerReading({ request, controlFound, effectSeen, errorText, effect }) {
   if (!controlFound) {

@@ -15,7 +15,7 @@
 //    folder replaced by the four parts of packages/vscode-java; launchArgumentsWithPlugins passes that copy to the app.
 //  - the built-extension check: the copy's package.json lists the twelve command ids and its dist/extension.js exists.
 //  - clean-workspace: the language bridge is the `--lsp` child process; it is read through `ps` only and never signalled.
-//  - list-source-paths: the JSON is read from the text of the Output channel `jawata Java` in the window, not from the app log.
+//  - list-source-paths: the list is asked of the engine through the check's own bridge (workspace/executeCommand jawata.project.listSourcePaths); the toast `the source paths are in the log` shows the command ran.
 //  - engineSymbolsOf is a copy of java-maven-check.mjs's workspace/symbol read, with the constants it uses; it ends its bridge by
 //    closing the bridge's stdin, never by a signal.
 //  - the snippets prefix is read from snippets/java.json of the copy (the first prefix in that file).
@@ -40,7 +40,7 @@ import { fixturePom } from './java-commands-fixture.mjs';
 import { waitForExtension } from './java-commands-ready.mjs';
 import {
   toastReading, moduleInfoReading, pasteReading, snippetReading,
-  runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading, waitForNewToast,
+  runtimeReading, sourcePathsAnswerReading, symbolsReading, bridgeRestartReading, errorToastReading, waitForNewToast,
 } from './java-commands-reads.mjs';
 import { runDapChecks, writeDebugFiles } from './java-commands-dap.mjs';
 import { parseOnly, prerequisitesOf } from './java-commands-select.mjs';
@@ -129,6 +129,48 @@ async function engineSymbolsOf({ javaCommand, engineJar, serve, query }) {
       .split(serve.engineUrl).join('<redacted>')
       .split(serve.engineToken).join('<redacted>');
     return { symbols, asks, waitedMs: Date.now() - started, bridgeStderr };
+  } finally {
+    bridge.stdin.end();
+  }
+}
+
+/**
+ * Asks the engine for one command's answer through the check's own language bridge: workspace/executeCommand with the command and its one
+ * argument. The bridge is started as engineSymbolsOf starts it; asks repeat about every WAIT.engineAskMs until an answer with ok true comes or
+ * WAIT.engineAnswerMs has passed. Answers the last answer that came (undefined when none did). It ends the bridge by closing its stdin, never
+ * by a signal, and prints nothing: its stderr is only drained.
+ */
+async function engineCommandAnswerOf({ javaCommand, engineJar, serve, command, argument }) {
+  const bridge = spawn(javaCommand, ['-jar', engineJar, '--lsp'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, JAWATA_URL: serve.engineUrl, JAWATA_KEY: serve.engineToken },
+  });
+  const chunks = [];
+  bridge.stdout.on('data', (chunk) => chunks.push(chunk));
+  bridge.stderr.on('data', () => {});
+  bridge.stdin.on('error', () => {});
+  bridge.stdin.write(lspRequestBytes(1, 'initialize', { processId: null, rootUri: pathToFileURL(`${NEW_FOLDER_PARENT}/${PROJECT_NAME}`).href, capabilities: {} }));
+  bridge.stdin.write(lspNotificationBytes('initialized', {}));
+  const started = Date.now();
+  let asks = 0;
+  let answer;
+  try {
+    for (;;) {
+      asks += 1;
+      const askId = asks + 1;
+      bridge.stdin.write(lspRequestBytes(askId, 'workspace/executeCommand', { command, arguments: [argument] }));
+      const until = Date.now() + WAIT.engineAskMs;
+      let found = lspAnswerOf(Buffer.concat(chunks), askId);
+      while (found === undefined && Date.now() < until) {
+        await sleep(WAIT.settleMs);
+        found = lspAnswerOf(Buffer.concat(chunks), askId);
+      }
+      if (found !== undefined) answer = found;
+      if ((answer !== undefined && answer.ok === true) || Date.now() - started >= WAIT.engineAnswerMs) break;
+      // One ask about every WAIT.engineAskMs, not a flood.
+      await sleep(WAIT.engineAskMs);
+    }
+    return { answer, asks, waitedMs: Date.now() - started };
   } finally {
     bridge.stdin.end();
   }
@@ -328,44 +370,6 @@ async function runPalette(page, title) {
   await sleep(1500);
 }
 
-/**
- * Opens the Output channel named name in the window: F1, the command Output: Show Output Channel..., then the name in its picker.
- * GUESS: the command title and the picker are Theia's; confirm on the next window run.
- */
-async function openOutputChannel(page, name) {
-  await page.keyboard.press('F1');
-  await sleep(500);
-  await page.keyboard.type('Output: Show Output Channel...');
-  await page.keyboard.press('Enter');
-  await sleep(WAIT.settleMs);
-  await page.keyboard.type(name);
-  await page.keyboard.press('Enter');
-  await sleep(WAIT.settleMs);
-}
-
-/**
- * The text of the Output editor, all of it: its lines are virtualised, so only the lines in view are in the page text. The wheel moves the
- * view to the top of the answer, then down in steps, and each slice of the same element is read. Answers the slices joined by a newline,
- * or the empty text when no element of the Output editor holds sourcePaths or libraries.
- */
-async function readOutputEditorText(page) {
-  const handle = await page.evaluateHandle(() => [...document.querySelectorAll('.view-lines')].find(el => /"sourcePaths"|"libraries"/.test(el.innerText ?? '')) ?? null);
-  const element = handle.asElement();
-  if (element === null) return '';
-  const box = await element.boundingBox();
-  if (box === null) return '';
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.wheel({ deltaY: -100000 });
-  await sleep(WAIT.pollMs);
-  const slices = [await element.evaluate(el => el.innerText ?? '')];
-  for (let i = 0; i < 6; i++) {
-    await page.mouse.wheel({ deltaY: 200 });
-    await sleep(WAIT.pollMs);
-    slices.push(await element.evaluate(el => el.innerText ?? ''));
-  }
-  return slices.join('\n');
-}
-
 /** The app's settings file of this run folder, read as text; used by the add-runtime reading. */
 function settingsTextOf(homeFolder) {
   return readFileSync(join(homeFolder, '.theia', 'settings.json'), 'utf8');
@@ -493,18 +497,14 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
     return toastReading({ short, page: toast });
   }
   if (short === 'list-source-paths') {
+    const before = await page.evaluate(() => document.body.innerText);
     await runPalette(page, title);
-    await openOutputChannel(page, 'jawata Java');
+    const toast = await waitForNewToast({ read: () => page.evaluate(() => document.body.innerText), before, sleep, pollMs: WAIT.pollMs, limitMs: WAIT.docMs });
+    const toastLine = toastReading({ short, page: toast });
+    if (!toastLine.includes(': ok')) return toastLine;
     const folder = join(PROJECT, 'src', 'extra', 'java');
-    // The answer is written some moments after the command: the Output panel text of the channel is polled until its reading is ok.
-    const polled = await pollUntil({
-      read: async () => sourcePathReading({ logText: `${await page.evaluate(() => document.body.innerText)}\n${await readOutputEditorText(page)}`, folder }),
-      accept: (line) => line.includes(': ok'),
-      sleep,
-      pollMs: WAIT.pollMs,
-      limitMs: WAIT.docMs,
-    });
-    return polled.value;
+    const { answer } = await engineCommandAnswerOf({ javaCommand: ctx.javaCommand, engineJar: ctx.engineJar, serve: ctx.serve, command: 'jawata.project.listSourcePaths', argument: { projectPath: PROJECT } });
+    return sourcePathsAnswerReading({ answer, folder, projectRoot: PROJECT });
   }
   if (short === 'create-module-info') {
     await runPalette(page, title);

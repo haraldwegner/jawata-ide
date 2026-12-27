@@ -173,12 +173,29 @@ test('source-attach and the source-path branches read the page before the palett
   assert.ok(wait < branch.indexOf('toastReading({ short, page: toast })'), 'waitForNewToast runs before toastReading');
 });
 
-test('list-source-paths polls the page text with pollUntil before sourcePathReading', () => {
+test('list-source-paths asks the toast first, then the engine, then judges the engine answer', () => {
   const branch = SOURCE.slice(SOURCE.indexOf("short === 'list-source-paths'"), SOURCE.indexOf("short === 'create-module-info'"));
-  const poll = branch.indexOf('pollUntil(');
-  const reading = branch.indexOf('sourcePathReading({');
-  assert.ok(poll >= 0 && poll < reading, 'pollUntil runs before sourcePathReading');
-  assert.match(branch, /document\.body\.innerText/);
+  const toast = branch.indexOf('waitForNewToast(');
+  const engine = branch.indexOf('engineCommandAnswerOf(');
+  const judge = branch.indexOf('sourcePathsAnswerReading({');
+  assert.ok(toast >= 0 && toast < engine, 'the toast is awaited before the engine is asked');
+  assert.ok(engine >= 0 && engine < judge, 'the engine answer is judged after it is asked');
+  assert.ok(branch.includes('toastReading({ short, page: toast })'), 'the toast is read');
+  assert.ok(branch.includes("'jawata.project.listSourcePaths'"), 'the engine command is asked');
+  assert.ok(branch.includes('projectPath: PROJECT'), 'the command gets the project path');
+  assert.ok(!branch.includes('openOutputChannel') && !branch.includes('readOutputEditorText'), 'the Output editor is not read');
+});
+
+test('engineCommandAnswerOf sends workspace/executeCommand with the argument, ends its bridge and logs nothing', () => {
+  const start = SOURCE.indexOf('async function engineCommandAnswerOf(');
+  assert.ok(start >= 0, 'engineCommandAnswerOf is defined');
+  const end = SOURCE.indexOf('\n}\n', start);
+  const body = SOURCE.slice(start, end);
+  assert.ok(body.includes('workspace/executeCommand'), 'it sends workspace/executeCommand');
+  assert.ok(body.includes('arguments: [argument]'), 'it sends the argument');
+  assert.ok(body.includes('bridge.stdin.end()'), 'it ends the bridge');
+  assert.ok(!body.includes('console.'), 'it prints nothing');
+  assert.ok(!body.includes('bridgeStderr'), 'it does not return stderr');
 });
 
 test('the source-attach library entry is written into the project .classpath before the app starts', () => {
@@ -190,18 +207,9 @@ test('the source-attach library entry is written into the project .classpath bef
   assert.doesNotMatch(setup, /kind="src"/);
 });
 
-test('the Output channel jawata Java is opened once by openOutputChannel, before the list-source-paths poll', () => {
-  assert.ok(SOURCE.indexOf('async function openOutputChannel(') >= 0, 'openOutputChannel is defined');
-  const branch = SOURCE.slice(SOURCE.indexOf("short === 'list-source-paths'"), SOURCE.indexOf("short === 'create-module-info'"));
-  const call = "openOutputChannel(page, 'jawata Java')";
-  assert.equal(branch.split(call).length - 1, 1, 'the channel is opened once in the branch');
-  assert.ok(branch.indexOf(call) < branch.indexOf('pollUntil('), 'the channel is opened before the poll');
-});
-
-test('the list-source-paths branch reads the page text, not a file', () => {
-  const branch = SOURCE.slice(SOURCE.indexOf("short === 'list-source-paths'"), SOURCE.indexOf("short === 'create-module-info'"));
-  assert.match(branch, /document\.body\.innerText/);
-  assert.doesNotMatch(branch, /readFileSync\(logPath/);
+test('the Output editor readers openOutputChannel and readOutputEditorText are removed from the driver', () => {
+  assert.ok(!SOURCE.includes('async function openOutputChannel('), 'openOutputChannel is removed');
+  assert.ok(!SOURCE.includes('async function readOutputEditorText('), 'readOutputEditorText is removed');
 });
 
 test('snippetsCheck polls the widget until it holds text not Loading, and the single 800 ms read is gone', () => {
@@ -390,11 +398,11 @@ test('the driver defines openFolderInPopUp and calls it for the pop-up commands'
   assert.match(SOURCE, /openFolderInPopUp\(page, folder\)/);
 });
 
-test('the driver calls errorToastReading for compile and build, bridgeRestartReading, moduleInfoReading and sourcePathReading', () => {
+test('the driver calls errorToastReading for compile and build, bridgeRestartReading, moduleInfoReading and sourcePathsAnswerReading', () => {
   assert.match(SOURCE, /errorToastReading\(/);
   assert.match(SOURCE, /bridgeRestartReading\(/);
   assert.match(SOURCE, /moduleInfoReading\(/);
-  assert.match(SOURCE, /sourcePathReading\(/);
+  assert.match(SOURCE, /sourcePathsAnswerReading\(/);
 });
 
 test('clean-workspace is the last entry of PALETTE', () => {

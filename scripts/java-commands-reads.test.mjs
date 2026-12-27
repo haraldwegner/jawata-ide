@@ -6,6 +6,7 @@ import {
   JAVA_COMMAND_SHORTS,
   TOAST_TEXT,
   cmdLine,
+  sourcePathsAnswerReading,
   dapLine,
   notBuiltLine,
   notBuiltDebugLine,
@@ -337,13 +338,63 @@ test('run 9e list: a complete answer naming the folder still gives the ok line',
     `READ java-cmd-list-source-paths: ok the source paths include ${folder}`);
 });
 
-test('run 9e list: the list branch reads the Output editor\'s lines', () => {
-  const source = readFileSync(new URL('./java-commands-check.mjs', import.meta.url), 'utf8');
-  assert.match(source, /async function readOutputEditorText\(/);
-  const start = source.indexOf("short === 'list-source-paths'");
-  const end = source.indexOf("short === 'create-module-info'", start);
-  assert.ok(start !== -1 && end > start, 'the list-source-paths branch is not bounded by its neighbours');
-  assert.ok(source.slice(start, end).includes('readOutputEditorText(page)'), 'the list branch does not call readOutputEditorText(page)');
+const LIST_OK = 'READ java-cmd-list-source-paths: ok the source paths include /work/app/src/extra/java';
+
+test('16a engine answer: an absolute row equal to the folder gives the ok line', () => {
+  const answer = { ok: true, sourcePaths: [{ path: '/work/app/src/extra/java', output: 'x' }], libraries: [] };
+  assert.equal(sourcePathsAnswerReading({ answer, folder: '/work/app/src/extra/java', projectRoot: '/work/app' }), LIST_OK);
+});
+
+test('16a engine answer: a project-relative row of the folder gives the ok line', () => {
+  const answer = { ok: true, sourcePaths: [{ path: 'src/extra/java', output: 'x' }], libraries: [] };
+  assert.equal(sourcePathsAnswerReading({ answer, folder: '/work/app/src/extra/java', projectRoot: '/work/app' }), LIST_OK);
+});
+
+test('16a engine answer: a row with a trailing slash after the folder gives the ok line', () => {
+  const answer = { ok: true, sourcePaths: [{ path: '/work/app/src/extra/java/', output: 'x' }], libraries: [] };
+  assert.equal(sourcePathsAnswerReading({ answer, folder: '/work/app/src/extra/java', projectRoot: '/work/app' }), LIST_OK);
+});
+
+test('16a engine answer: a library row naming the folder is not counted', () => {
+  const answer = {
+    ok: true,
+    sourcePaths: [{ path: '/work/app/src/main/java', output: 'x' }],
+    libraries: [{ path: '/work/app/src/extra/java', output: 'x' }],
+  };
+  assert.equal(
+    sourcePathsAnswerReading({ answer, folder: '/work/app/src/extra/java', projectRoot: '/work/app' }),
+    "READ java-cmd-list-source-paths: FAIL the engine's source paths do not name /work/app/src/extra/java; rows: /work/app/src/main/java",
+  );
+});
+
+test('16a engine answer: empty source paths give the FAIL line ending rows: (none)', () => {
+  const answer = { ok: true, sourcePaths: [], libraries: [] };
+  assert.equal(
+    sourcePathsAnswerReading({ answer, folder: '/work/app/src/extra/java', projectRoot: '/work/app' }),
+    "READ java-cmd-list-source-paths: FAIL the engine's source paths do not name /work/app/src/extra/java; rows: (none)",
+  );
+});
+
+test('16a engine answer: a refused answer gives the engine refused line with its message', () => {
+  const answer = { ok: false, message: 'no loaded project contains /x' };
+  assert.equal(
+    sourcePathsAnswerReading({ answer, folder: '/work/app/src/extra/java', projectRoot: '/work/app' }),
+    'READ java-cmd-list-source-paths: FAIL the engine refused: no loaded project contains /x',
+  );
+});
+
+test('16a engine answer: an undefined answer gives the no engine answer line', () => {
+  assert.equal(
+    sourcePathsAnswerReading({ answer: undefined, folder: '/work/app/src/extra/java', projectRoot: '/work/app' }),
+    'READ java-cmd-list-source-paths: FAIL no engine answer',
+  );
+});
+
+test('16a engine answer: a token-like value in a row path is redacted in the FAIL line', () => {
+  const answer = { ok: true, sourcePaths: [{ path: '/a/key=SECRET123/b', output: 'x' }], libraries: [] };
+  const line = sourcePathsAnswerReading({ answer, folder: '/z', projectRoot: '/work/app' });
+  assert.ok(line.includes('/a/key=<redacted>'), line);
+  assert.ok(!line.includes('SECRET123'), line);
 });
 
 // A path wrapped over lines by the narrow Output panel: the newlines sit inside the path string.
