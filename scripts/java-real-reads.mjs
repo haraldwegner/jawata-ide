@@ -67,6 +67,30 @@ export function notRunLine(name) {
 }
 
 /**
+ * The reading of the Breakpoints panel text: ok when it names Hello.java and the line number 3 as a whole word (the `\b3\b` test), so
+ * line 13 does not count. The ok line is `READ java-real-breakpoint: ok`. Else the FAIL line carries the panel text with its whitespace
+ * collapsed to single spaces and cut at 300 characters; a blank text gives `the Breakpoints panel text is empty`.
+ * @param {{panelText: string}} input the text of the Breakpoints panel
+ * @returns {{ok: boolean, line: string}} the verdict and its READ line
+ */
+export function breakpointReading({ panelText }) {
+  const text = (panelText ?? '').replace(/\s+/g, ' ').trim();
+  if (text === '') return { ok: false, line: 'READ java-real-breakpoint: FAIL the Breakpoints panel text is empty' };
+  if (text.includes('Hello.java') && /\b3\b/.test(text)) return { ok: true, line: 'READ java-real-breakpoint: ok' };
+  return { ok: false, line: `READ java-real-breakpoint: FAIL ${text.slice(0, 300)}` };
+}
+
+/**
+ * The NOT RUN line of a point that did not run because of a reason, such as `no breakpoint`.
+ * @param {string} name the point's name, such as java-real-debug
+ * @param {string} reason why it did not run
+ * @returns {string} the NOT RUN line
+ */
+export function notRunBecauseLine(name, reason) {
+  return `NOT RUN: ${name} (${reason})`;
+}
+
+/**
  * The text of the launch.json the Java folder holds, so Start Debugging finds a configuration and does not ask for one. The one
  * configuration is the one the jawata Java extension declares in its package.json (contributes.debuggers, initialConfigurations):
  * type jawata, request launch, the name `jawata Java: run a main class`, with the program given.

@@ -13,7 +13,8 @@
 //  - the process line: `ps -eo args` lists the engine as a Java runtime line that names the jar path.
 //  - the Hello.java open: File > Open File in the in-app Open pop-up, as java-check.mjs does, then the editor tab is awaited.
 //  - the editor colour spans: `.monaco-editor .view-line span` with the computed colour of each span; the token text is the span's text.
-//  - the breakpoint: a click at the glyph margin of the editor line that holds `System.out.println` (`.margin-view-overlays > div`).
+//  - the breakpoint: F9 with the editor focused on the line that holds `System.out.println` (Theia's toggle, bound while the editor has text
+//    focus), read in the Breakpoints panel (DebugBreakpointsWidget, DOM id debug:breakpoints:<view model id>).
 //  - the debug launch: F5 (Theia's Start Debugging, bound when no debug session runs) with the editor focused, and the launch.json the
 //    Java folder holds (launchConfigurationText) so Start Debugging finds a configuration; the paused frame is read as before.
 //  - the paused state: an element of class `theia-debug-top-stack-frame` or `debug-top-stack-frame-column` in the page.
@@ -21,7 +22,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine, launchConfigurationText } from './java-real-reads.mjs';
+import { realServerReading, realNoJdtlsReading, realColoursReading, realDebugReading, javaProgramPath, realServerSettings, serveReading, redactedLines, serveFreshReading, bridgeReading, lspInitializeBytes, fileOpenReading, notRunLine, launchConfigurationText, breakpointReading, notRunBecauseLine } from './java-real-reads.mjs';
 import { uxLaunchEnvironment, menuItemIn } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogRows, readDialogButtons, dialogAction, pathFieldIn, dialogPathParts, treeRowIn, acceptButtonIn, dialogClosed } from './comments-reads.mjs';
 import { assertNoRealAgent, makeStandInPath } from './agent-path.mjs';
@@ -38,7 +39,7 @@ const ENGINE_JAR = process.env.JAWATA_ENGINE_JAR || '';
 // The serve file of the studio's live-serve job: the resident engine's address and key (see the top comment).
 const SERVE_JSON = '/tmp/c4-live/serve.json';
 // preflightMs: how long the engine bridge pre-flight waits for its answer or its error text before it is killed.
-const WAIT = { debugPortMs: 120000, engineMs: 120000, settleMs: 500, openMs: 15000, pausedMs: 60000, preflightMs: 4000, docMs: 15000, dialogMs: 1500 };
+const WAIT = { debugPortMs: 120000, engineMs: 120000, settleMs: 500, openMs: 15000, pausedMs: 60000, preflightMs: 4000, docMs: 15000, dialogMs: 1500, breakpointMs: 5000 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -332,21 +333,43 @@ async function main() {
       results.push(notRunLine('java-real-colours'));
     }
 
-    // The breakpoint is set in the gutter of the line that holds System.out.println, then the debug launch starts with F5 (Start Debugging, with the launch.json written above).
+    // The breakpoint is set with F9 on the editor line that holds System.out.println (Theia's toggle, bound while the editor has text
+    // focus) and read in the Breakpoints panel; the debug launch starts with F5 (Start Debugging, with the launch.json written above)
+    // only when that reading is ok (its READ line is named java-real-breakpoint, and the picture is java-real-breakpoint.png).
     if (fileOpenLine !== 'READ java-real-file-open: ok') {
       results.push(notRunLine('java-real-debug'));
     } else {
+    const target = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.monaco-editor .view-line')];
+      const row = rows.find((r) => (r.textContent || '').includes('System.out.println'));
+      if (!row) return null;
+      const b = row.getBoundingClientRect();
+      return { x: b.x + 20, y: b.y + b.height / 2 };
+    });
+    let panelText = '';
+    if (target !== null) {
+      await page.mouse.click(target.x, target.y);
+      await page.keyboard.press('F9');
+      const widgetOpen = await page.evaluate(() => document.querySelector('[id^="debug:breakpoints"]') !== null);
+      if (!widgetOpen) await page.keyboard.press('Control+Shift+D');
+      const panelUntil = Date.now() + WAIT.breakpointMs;
+      while (Date.now() < panelUntil) {
+        panelText = await page.evaluate(() => {
+          const panel = document.querySelector('[id^="debug:breakpoints"]');
+          return panel === null ? '' : (panel.textContent || '');
+        });
+        if (panelText.includes('Hello.java')) break;
+        await sleep(WAIT.settleMs);
+      }
+    }
+    const reading = breakpointReading({ panelText: target === null ? '' : panelText });
+    await shot(page, 'breakpoint');
+    results.push(reading.line);
+    if (!reading.ok) {
+      results.push(notRunBecauseLine('java-real-debug', 'no breakpoint'));
+    } else {
     await point(results, 'java-real-debug', async () => {
-      const gutter = await page.evaluate(() => {
-        const rows = [...document.querySelectorAll('.monaco-editor .view-line')];
-        const line = rows.findIndex((r) => (r.textContent || '').includes('System.out.println'));
-        const margin = document.querySelectorAll('.margin-view-overlays > div')[line];
-        if (!margin) return null;
-        const b = margin.getBoundingClientRect();
-        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-      });
-      if (gutter === null) return realDebugReading({ stopped: false, frameText: 'no editor line holds System.out.println' });
-      await page.mouse.click(gutter.x, gutter.y);
+      await page.mouse.click(target.x, target.y);
       await page.keyboard.press('F5');
       const pausedUntil = Date.now() + WAIT.pausedMs;
       let stopped = false;
@@ -366,6 +389,7 @@ async function main() {
       return realDebugReading({ stopped, frameText });
     });
     await shot(page, 'debug');
+    }
     }
   } catch (error) {
     results.push(`READ java-real-one-server: FAIL could not read: ${error.message}`);

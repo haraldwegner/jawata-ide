@@ -161,6 +161,68 @@ test('notRunLine: names the point and says the file was not open', () => {
   assert.equal(reads.notRunLine('java-real-colours'), 'NOT RUN: java-real-colours (file not open)');
 });
 
+test('C5d f2: breakpointReading of Hello.java with line 3 is ok with the ok line', () => {
+  const r = reads.breakpointReading({ panelText: 'Hello.java 3' });
+  assert.equal(r.ok, true);
+  assert.equal(r.line, 'READ java-real-breakpoint: ok');
+});
+
+test('C5d f2: breakpointReading of Hello.java alone is a FAIL without line 3', () => {
+  const r = reads.breakpointReading({ panelText: 'Hello.java' });
+  assert.equal(r.ok, false);
+  assert.ok(r.line.startsWith('READ java-real-breakpoint: FAIL'), r.line);
+});
+
+test('C5d f2: breakpointReading of line 13 is a FAIL: 3 counts only as a whole word', () => {
+  const r = reads.breakpointReading({ panelText: 'Hello.java 13' });
+  assert.equal(r.ok, false);
+});
+
+test('C5d f2: breakpointReading of an empty text and of blanks says the panel text is empty', () => {
+  assert.equal(reads.breakpointReading({ panelText: '' }).line, 'READ java-real-breakpoint: FAIL the Breakpoints panel text is empty');
+  assert.equal(reads.breakpointReading({ panelText: '   ' }).line, 'READ java-real-breakpoint: FAIL the Breakpoints panel text is empty');
+});
+
+test('C5d f2: breakpointReading cuts a long text at 300 characters with whitespace collapsed', () => {
+  const r = reads.breakpointReading({ panelText: 'x  '.repeat(200) });
+  assert.equal(r.ok, false);
+  const cut = r.line.slice('READ java-real-breakpoint: FAIL '.length);
+  assert.equal(cut.length, 300);
+  assert.ok(!cut.includes('  '));
+});
+
+test('C5d f2: notRunBecauseLine gives the NOT RUN line with its reason', () => {
+  assert.equal(reads.notRunBecauseLine('java-real-debug', 'no breakpoint'), 'NOT RUN: java-real-debug (no breakpoint)');
+});
+
+test('C5d f2: the driver names breakpointReading, notRunBecauseLine, java-real-breakpoint and WAIT breakpointMs', () => {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'java-real-check.mjs'), 'utf8');
+  for (const name of ['breakpointReading', 'notRunBecauseLine', 'java-real-breakpoint', 'breakpointMs']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test("C5d f2: the driver presses F9 before it presses F5", () => {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'java-real-check.mjs'), 'utf8');
+  const f9 = text.indexOf("press('F9')");
+  const f5 = text.indexOf("press('F5')");
+  assert.ok(f9 >= 0, 'no F9 press in the driver');
+  assert.ok(f5 > f9, 'the F5 press does not follow the F9 press');
+});
+
+test('C5d f2: the debug point no longer clicks the gutter', () => {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'java-real-check.mjs'), 'utf8');
+  assert.ok(!text.includes('page.mouse.click(gutter'), 'the gutter click is still in the driver');
+});
+
+test("C5d f2: the F5 press sits after breakpointReading and inside a branch that names no breakpoint", () => {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'java-real-check.mjs'), 'utf8');
+  const reading = text.indexOf('breakpointReading({');
+  const f5 = text.indexOf("press('F5')");
+  assert.ok(reading >= 0 && f5 > reading, 'the F5 press does not follow the breakpointReading call');
+  assert.ok(text.slice(reading, f5).includes('no breakpoint'), 'the text between the reading and the F5 press names no no breakpoint branch');
+});
+
 test('java-real-check.mjs opens Hello.java by openFileThroughPopUp and reads fileOpenReading before the colours point', () => {
   const text = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
   assert.ok(text.includes('openFileThroughPopUp('), 'the driver does not open Hello.java through the Open pop-up');
@@ -176,7 +238,7 @@ test('java-real-check.mjs no longer double-clicks the explorer row', () => {
 test('java-real-check.mjs writes notRunLine for the colours and debug points', () => {
   const text = readFileSync(join(here, 'java-real-check.mjs'), 'utf8');
   assert.ok(text.includes("notRunLine('java-real-colours')"), 'the colours point has no NOT RUN line');
-  assert.ok(text.includes("notRunLine('java-real-debug')"), 'the debug point has no NOT RUN line');
+  assert.ok(text.includes("notRunBecauseLine('java-real-debug', 'no breakpoint')"), 'the debug point has no NOT RUN line');
 });
 
 test('java-real-check.mjs takes the file-open picture before the colours picture', () => {
