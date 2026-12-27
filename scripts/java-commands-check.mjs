@@ -42,7 +42,7 @@ import {
   toastReading, moduleInfoReading, pasteReading, snippetReading,
   runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading, waitForNewToast,
 } from './java-commands-reads.mjs';
-import { runDapChecks } from './java-commands-dap.mjs';
+import { runDapChecks, writeDebugFiles } from './java-commands-dap.mjs';
 import { parseOnly, prerequisitesOf } from './java-commands-select.mjs';
 import { prepareFormatterFixture, runFormatterSetting } from './java-setting-formatter.mjs';
 import { prepareAnnotationFixture, runAnnotationSetting } from './java-setting-annotation.mjs';
@@ -638,6 +638,9 @@ async function main() {
     return 2;
   }
   freshFixtures(javaCommand);
+  if (dapOnly === null || ['pause', 'restart', 'function-breakpoints', 'terminate'].some((name) => dapOnly.includes(name))) {
+    writeDebugFiles({ projectFolder: PROJECT, flagPath: join(SHOTS, 'dap-target', 'flag') });
+  }
   // The engine reads library entries of the raw classpath from the project's .classpath (kind lib) when the project is loaded,
   // so the jar and the file exist before the app starts.
   if (makeExtraJars(javaCommand)) {

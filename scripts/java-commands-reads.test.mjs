@@ -345,3 +345,28 @@ test('run 9e list: the list branch reads the Output editor\'s lines', () => {
   assert.ok(start !== -1 && end > start, 'the list-source-paths branch is not bounded by its neighbours');
   assert.ok(source.slice(start, end).includes('readOutputEditorText(page)'), 'the list branch does not call readOutputEditorText(page)');
 });
+
+// A path wrapped over lines by the narrow Output panel: the newlines sit inside the path string.
+const WRAPPED_ANSWER = '{\n  "ok": true,\n  "sourcePaths": [\n    {\n      "path": "/work/\napp/\ngen",\n      "output": "x"\n    }\n  ],\n  "libraries": []\n}';
+
+test('run 9f path: a path wrapped over lines inside the answer gives the ok line', () => {
+  assert.equal(sourcePathReading({ logText: WRAPPED_ANSWER, folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: ok the source paths include /work/app/gen');
+});
+
+test('run 9f path: the same wrapped answer with no-break spaces gives the ok line', () => {
+  assert.equal(sourcePathReading({ logText: WRAPPED_ANSWER.replace(/ /g, '\u00A0'), folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: ok the source paths include /work/app/gen');
+});
+
+test('run 9f path: the folder only as a libraries path gives the FAIL line', () => {
+  const logText = '"sourcePaths": [], "libraries": [ {"path": "/work/app/gen", "sourceAttachment": null} ]';
+  assert.equal(sourcePathReading({ logText, folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: FAIL the answer does not name /work/app/gen');
+});
+
+test('run 9f path: a source row naming another folder gives the FAIL line', () => {
+  const logText = '"sourcePaths": [ {"path": "/other/place", "output": "x"} ], "libraries": []';
+  assert.equal(sourcePathReading({ logText, folder: '/work/app/gen' }),
+    'READ java-cmd-list-source-paths: FAIL the answer does not name /work/app/gen');
+});

@@ -258,6 +258,17 @@ export async function runDapChecks(context) {
 const PROJECT_LOOP_SOURCE = 'package demo.a;\n\npublic class Loop {\n  public static void main(String[] args) throws Exception {\n'
   + '    while (!new java.io.File(args[0]).exists()) { Thread.sleep(200); }\n  }\n}\n';
 
+/** Writes the launch configuration (jawata, launch, demo.a.Loop with the flag path) and the Loop source into the project folder. */
+export function writeDebugFiles({ projectFolder, flagPath }) {
+  const configDir = join(projectFolder, '.theia');
+  mkdirSync(configDir, { recursive: true });
+  const launch = { version: '0.2.0', configurations: [{ type: 'jawata', request: 'launch', name: 'Loop', cwd: projectFolder, mainClass: 'demo.a.Loop', args: [flagPath] }] };
+  writeFileSync(join(configDir, 'launch.json'), JSON.stringify(launch, null, 2));
+  const sourceFolder = join(projectFolder, 'src', 'main', 'java', 'demo', 'a');
+  mkdirSync(sourceFolder, { recursive: true });
+  writeFileSync(join(sourceFolder, 'Loop.java'), PROJECT_LOOP_SOURCE);
+}
+
 /**
  * Starts a debug session in the window: writes .theia/launch.json (one jawata launch configuration for demo.a.Loop, with the flag
  * path as its argument) and the Loop source under src/main/java/demo/a, presses F5 and polls until a session shows or docMs has passed.
@@ -270,22 +281,14 @@ const PROJECT_LOOP_SOURCE = 'package demo.a;\n\npublic class Loop {\n  public st
  * @returns {Promise<{started: boolean}>} started true when a session shows within docMs, else false
  */
 export async function startDebugSession({ page, sleep, wait, projectFolder, flagPath }) {
-  const configDir = join(projectFolder, '.theia');
-  mkdirSync(configDir, { recursive: true });
-  const launch = { version: '0.2.0', configurations: [{ type: 'jawata', request: 'launch', name: 'Loop', cwd: projectFolder, mainClass: 'demo.a.Loop', args: [flagPath] }] };
-  writeFileSync(join(configDir, 'launch.json'), JSON.stringify(launch, null, 2));
-  const sourceFolder = join(projectFolder, 'src', 'main', 'java', 'demo', 'a');
-  mkdirSync(sourceFolder, { recursive: true });
-  writeFileSync(join(sourceFolder, 'Loop.java'), PROJECT_LOOP_SOURCE);
+  writeDebugFiles({ projectFolder, flagPath });
   await sleep(wait.settleMs);
   await sleep(wait.settleMs);
   await page.keyboard.press('F5');
   const until = Date.now() + wait.docMs;
   while (Date.now() < until) {
-    const shown = await page.evaluate(() => document.querySelector('.theia-debug-session') !== null
-      || [...document.querySelectorAll('[title], [aria-label]')]
-        .some(el => (el.getAttribute('title') || el.getAttribute('aria-label') || '').startsWith('Pause')));
-    if (shown) return { started: true };
+    const shown = await findControl(page, '^Pause');
+    if (shown !== null) return { started: true };
     await sleep(wait.pollMs);
   }
   return { started: false };

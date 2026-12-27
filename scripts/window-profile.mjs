@@ -2,7 +2,7 @@
 // Nothing here starts a window; it only makes and removes the two folders, and ends the app with stopApp.
 // The folders are removed after the app has ended, so a process still writing into one is given time to finish.
 // It also holds freePort, which picks the window's free debug port, and waitForDebugPort, which waits for that port to answer.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 
@@ -38,16 +38,100 @@ function removeWithRetries(folder) {
 }
 
 // Ends the app: signals it with SIGTERM and waits up to termMs for hasEnded; if it has not ended, signals SIGKILL and waits up to killMs.
-// Signals nothing when hasEnded already answers true. Answers true when hasEnded became true, false otherwise.
+// Signals nothing to the child when hasEnded already answers true. Then, on every path, ends the leftover processes of the same run:
+// the ones whose arguments carry the child's --user-data-dir argument (see endRunProcesses). Answers true when hasEnded became true
+// and no leftover process is still there, false otherwise.
 export async function stopApp(child, hasEnded, options = {}) {
   const termMs = options.termMs ?? 10000;
   const killMs = options.killMs ?? 5000;
   if (typeof hasEnded !== 'function') hasEnded = () => child.exitCode !== null || child.signalCode !== null;
-  if (hasEnded()) return true;
-  signalQuietly(child);
-  if (await waitFor(hasEnded, termMs)) return true;
-  signalQuietly(child, 'SIGKILL');
-  return waitFor(hasEnded, killMs);
+  let ended = hasEnded();
+  if (!ended) {
+    signalQuietly(child);
+    ended = await waitFor(hasEnded, termMs);
+  }
+  if (!ended) {
+    signalQuietly(child, 'SIGKILL');
+    ended = await waitFor(hasEnded, killMs);
+  }
+  const leftover = await endRunProcesses(profileArgumentOf(child), { ...options, excludePid: child.pid });
+  return ended && !leftover;
+}
+
+// The --user-data-dir argument of the child's command line, or null when the child carries none.
+function profileArgumentOf(child) {
+  const args = Array.isArray(child?.spawnargs) ? child.spawnargs : [];
+  return args.find(arg => typeof arg === 'string' && arg.startsWith('--user-data-dir=')) ?? null;
+}
+
+// Ends every process whose command-line arguments include exactly profileArgument, except process.pid and excludePid: SIGTERM, a wait
+// of termMs (10000 by default) for them to be gone, then SIGKILL and a wait of killMs (5000). Reads the processes from procFolder
+// (/proc by default); when that cannot be read, nothing is ended. Answers true when a selected process is still there after the SIGKILL wait.
+export async function endRunProcesses(profileArgument, options = {}) {
+  if (typeof profileArgument !== 'string') return false;
+  const procFolder = options.procFolder ?? '/proc';
+  const excluded = new Set([process.pid, options.excludePid]);
+  const pids = listRunPids(profileArgument, procFolder).filter(pid => !excluded.has(pid));
+  if (pids.length === 0) return false;
+  signalPids(pids, 'SIGTERM');
+  let alive = await waitGone(pids, options.termMs ?? 10000);
+  if (alive.length === 0) return false;
+  signalPids(alive, 'SIGKILL');
+  alive = await waitGone(alive, options.killMs ?? 5000);
+  return alive.length > 0;
+}
+
+// The process ids whose command line holds exactly the argument; an entry that cannot be read is skipped.
+function listRunPids(profileArgument, procFolder) {
+  let entries;
+  try {
+    entries = readdirSync(procFolder);
+  } catch {
+    return [];
+  }
+  const pids = [];
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    let args;
+    try {
+      args = readFileSync(join(procFolder, entry, 'cmdline'), 'utf8').split('\0');
+    } catch {
+      continue;
+    }
+    if (args.includes(profileArgument)) pids.push(Number(entry));
+  }
+  return pids;
+}
+
+// Sends the signal to each process; a signal that throws, because the process has ended, is swallowed.
+function signalPids(pids, signal) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // the process has already ended
+    }
+  }
+}
+
+// Waits up to ms for the processes to be gone; answers the ids still there. A process is gone when process.kill(pid, 0) throws.
+async function waitGone(pids, ms) {
+  const until = Date.now() + ms;
+  let alive = pids.filter(stillThere);
+  while (alive.length > 0 && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    alive = alive.filter(stillThere);
+  }
+  return alive;
+}
+
+function stillThere(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Sends a signal to the child (SIGTERM when none is given); a kill that throws, because the child has ended, is swallowed.

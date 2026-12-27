@@ -170,7 +170,9 @@ function balancedObjectEnd(text, start) {
  * so each '{' is tried as the start of a balanced JSON object; the first parsed object with a sourcePaths array is the answer.
  * It is ok when it is ok and an entry names the folder, as a string or as a row object whose path is the folder.
  */
-export function sourcePathReading({ logText, folder }) {
+export function sourcePathReading({ logText: rawText, folder }) {
+  // The Output panel draws a space as a no-break space: every one is a plain space before the text is read.
+  const logText = rawText.replace(/\u00A0/g, ' ');
   let answer = null;
   for (let start = logText.indexOf('{'); start !== -1 && answer === null; start = logText.indexOf('{', start + 1)) {
     const end = balancedObjectEnd(logText, start);
@@ -188,10 +190,12 @@ export function sourcePathReading({ logText, folder }) {
   }
   // The Output panel shows only the lines in view, so the answer may be cut at its top: then a row of sourcePaths that names the folder
   // and stands before the first libraries after it is the answer's naming of the folder.
-  const at = answer === null ? logText.indexOf('"sourcePaths"') : -1;
-  const libraries = at === -1 ? -1 : logText.indexOf('"libraries"', at);
-  const top = at === -1 ? '' : logText.slice(at, libraries === -1 ? undefined : libraries);
-  if (top.includes(`"path": ${JSON.stringify(folder)}`)) {
+  // A wrapped path has its newlines inside the string, so the fallback reads the text with all whitespace removed.
+  const compact = logText.replace(/\s+/g, '');
+  const at = answer === null ? compact.indexOf('"sourcePaths"') : -1;
+  const libraries = at === -1 ? -1 : compact.indexOf('"libraries"', at);
+  const top = at === -1 ? '' : compact.slice(at, libraries === -1 ? undefined : libraries);
+  if (top.includes(`"path":${JSON.stringify(folder)}`)) {
     return `READ java-cmd-list-source-paths: ok the source paths include ${folder}`;
   }
   return `READ java-cmd-list-source-paths: FAIL the answer does not name ${folder}`;

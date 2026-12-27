@@ -2,6 +2,7 @@
 // These tests hold the folders' names, their emptiness, the leftover profile of an old run, and the removal.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -141,5 +142,99 @@ test('stopApp on a child that cannot be ended within termMs and killMs answers f
     assert.equal(answer, false, 'stopApp answered true for a child that never ended');
   } finally {
     child.kill('SIGKILL');
+  }
+});
+
+// Stand-in programs for the leftover tests: one exits at once, one waits, one ignores SIGTERM and waits. Each gets the profile argument.
+function writeStandIns(dir) {
+  const exit = join(dir, 'exit.mjs');
+  const wait = join(dir, 'wait.mjs');
+  const ignore = join(dir, 'ignore.mjs');
+  writeFileSync(exit, 'process.exit(0);\n');
+  writeFileSync(wait, 'setInterval(() => {}, 1000);\n');
+  writeFileSync(ignore, "process.on('SIGTERM', () => {});\nsetInterval(() => {}, 1000);\n");
+  return { exit, wait, ignore };
+}
+
+// A child that has already ended, started with the given arguments after its script.
+async function endedChild(script, args) {
+  const child = spawn(process.execPath, [script, ...args], { stdio: 'ignore' });
+  await once(child, 'exit');
+  return child;
+}
+
+test('stopApp after its child has ended also ends the process that carries the same profile argument, and answers true', async () => {
+  const dir = mkdtempSync(join(tmpdir(), '28l-window-profile-stand-'));
+  const profile = join(dir, 'profile');
+  mkdirSync(profile);
+  const scripts = writeStandIns(dir);
+  let leftoverExited = false;
+  const leftover = spawn(process.execPath, [scripts.wait, `--user-data-dir=${profile}`], { stdio: 'ignore' });
+  leftover.on('exit', () => { leftoverExited = true; });
+  try {
+    const ended = await endedChild(scripts.exit, [`--user-data-dir=${profile}`]);
+    const answer = await stopApp(ended);
+    assert.equal(answer, true, 'stopApp did not answer true');
+    assert.equal(leftoverExited, true, 'the process with the same profile argument is still running');
+  } finally {
+    leftover.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stopApp leaves alone a process whose profile argument is another folder', async () => {
+  const dir = mkdtempSync(join(tmpdir(), '28l-window-profile-stand-'));
+  const profile = join(dir, 'profile');
+  const other = join(dir, 'other');
+  mkdirSync(profile);
+  mkdirSync(other);
+  const scripts = writeStandIns(dir);
+  const unrelated = spawn(process.execPath, [scripts.wait, `--user-data-dir=${other}`], { stdio: 'ignore' });
+  try {
+    const ended = await endedChild(scripts.exit, [`--user-data-dir=${profile}`]);
+    await stopApp(ended);
+    assert.equal(unrelated.exitCode, null, 'a process of another profile was ended');
+    assert.equal(unrelated.signalCode, null, 'a process of another profile was signalled');
+  } finally {
+    unrelated.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stopApp on a child that has no profile argument scans nothing and answers true when the child has ended', async () => {
+  const dir = mkdtempSync(join(tmpdir(), '28l-window-profile-stand-'));
+  const profile = join(dir, 'profile');
+  mkdirSync(profile);
+  const scripts = writeStandIns(dir);
+  const bystander = spawn(process.execPath, [scripts.wait, `--user-data-dir=${profile}`], { stdio: 'ignore' });
+  try {
+    const ended = await endedChild(scripts.exit, []);
+    const answer = await stopApp(ended);
+    assert.equal(answer, true, 'stopApp did not answer true');
+    assert.equal(bystander.signalCode, null, 'stopApp signalled a process of a child with no profile argument');
+  } finally {
+    bystander.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stopApp ends a leftover process that ignores SIGTERM with SIGKILL', async () => {
+  const dir = mkdtempSync(join(tmpdir(), '28l-window-profile-stand-'));
+  const profile = join(dir, 'profile');
+  mkdirSync(profile);
+  const scripts = writeStandIns(dir);
+  let leftoverSignal = null;
+  let leftoverExited = false;
+  const leftover = spawn(process.execPath, [scripts.ignore, `--user-data-dir=${profile}`], { stdio: 'ignore' });
+  leftover.on('exit', (code, signal) => { leftoverExited = true; leftoverSignal = signal; });
+  try {
+    const ended = await endedChild(scripts.exit, [`--user-data-dir=${profile}`]);
+    const answer = await stopApp(ended, undefined, { termMs: 200, killMs: 3000 });
+    assert.equal(answer, true, 'stopApp did not answer true');
+    assert.equal(leftoverExited, true, 'the leftover process that ignores SIGTERM is still running');
+    assert.equal(leftoverSignal, 'SIGKILL', 'the leftover process was not ended by SIGKILL');
+  } finally {
+    leftover.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
   }
 });
