@@ -123,8 +123,8 @@ function writeSettings(homeFolder, settings) {
  * @param {object} context the page, sleep helper and the fixture path
  * @returns {Promise<number|string|null>} the indentation read after Save
  */
-async function formatAndSave({ page, sleep, fixturePath }) {
-  await page.keyboard.press('Control+P');
+async function formatAndSave({ page, sleep, fixturePath, pressChord }) {
+  await pressChord(page, 'Control+P');
   await sleep(500);
   await page.keyboard.type('Fmt.java');
   await sleep(500);
@@ -136,7 +136,7 @@ async function formatAndSave({ page, sleep, fixturePath }) {
   await sleep(500);
   await page.keyboard.press('Enter');
   await sleep(1000);
-  await page.keyboard.press('Control+S');
+  await pressChord(page, 'Control+S');
   await sleep(800);
   return indentOf(readFileSync(fixturePath, 'utf8'));
 }
@@ -149,7 +149,7 @@ async function formatAndSave({ page, sleep, fixturePath }) {
  * @returns {Promise<boolean>} true when the reading is ok
  */
 export async function runFormatterSetting(context) {
-  const { page, say, picture, sleep, wait, projectFolder, javaCommand, homeFolder, scratchFolder } = context;
+  const { page, say, picture, sleep, wait, projectFolder, javaCommand, homeFolder, scratchFolder, pressChord } = context;
   const docMs = Number(wait?.docMs) || 10000;
   let step = 'prepare the fixture';
   let line;
@@ -160,7 +160,7 @@ export async function runFormatterSetting(context) {
     delete unset[SETTING_KEY];
     writeSettings(homeFolder, unset);
     step = 'format with the setting unset';
-    const before = await formatAndSave({ page, sleep, fixturePath });
+    const before = await formatAndSave({ page, sleep, fixturePath, pressChord });
     step = 'set the profile';
     writeSettings(homeFolder, { ...unset, [SETTING_KEY]: profilePath });
     step = 'format with the profile';
@@ -168,7 +168,7 @@ export async function runFormatterSetting(context) {
     const deadline = Date.now() + docMs;
     do {
       writeFileSync(fixturePath, FIXTURE_TEXT);
-      after = await formatAndSave({ page, sleep, fixturePath });
+      after = await formatAndSave({ page, sleep, fixturePath, pressChord });
       if (after === 2 || Date.now() >= deadline) {
         break;
       }

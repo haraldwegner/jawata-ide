@@ -63,8 +63,8 @@ export function scanRows(rows, name) {
 /**
  * Clicks the named explorer node, opening collapsed folders on the way up to a number of rounds.
  *
- * The toggle's collapsed state is read from the class theia-mod-collapsed on the toggle element.
- * GUESS: that class name comes from memory of Theia's tree widget and is not checked against the running page.
+ * The toggle is the element with the class theia-ExpansionToggle; it is collapsed when it also has the class theia-mod-collapsed
+ * (Theia: tree-widget.js renderExpansionToggle, widget.js EXPANSION_TOGGLE_CLASS and COLLAPSED_CLASS).
  *
  * @param {{page: object, name: string, sleep: function, settleMs: number, rounds?: number}} options the page, the node, the wait and the rounds
  * @returns {Promise<void>} resolves once the node is clicked
@@ -73,7 +73,7 @@ export async function clickRevealedNode({ page, name, sleep, settleMs, rounds = 
   for (let round = 0; round < rounds; round += 1) {
     const rows = await page.evaluate(selector => Array.from(document.querySelectorAll(selector), element => {
       const box = element.getBoundingClientRect();
-      const toggleElement = element.querySelector('.theia-TreeNodeToggle');
+      const toggleElement = element.querySelector('.theia-ExpansionToggle');
       let toggle = null;
       if (toggleElement) {
         const toggleBox = toggleElement.getBoundingClientRect();

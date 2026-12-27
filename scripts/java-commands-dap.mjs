@@ -191,9 +191,20 @@ export async function runDapChecks(context) {
   }
   const child = spawn(javaCommand, ['-cp', targetFolder, 'Loop', join(targetFolder, 'flag')], { stdio: 'ignore' });
   child.on('error', () => {});
+  const SESSION_REQUESTS = ['pause', 'terminate', 'restart', 'function-breakpoints'];
+  const needsSession = SESSION_REQUESTS.some(request => selected(request));
+  const session = needsSession
+    ? await startDebugSession({ page, sleep, wait, projectFolder: context.projectFolder, flagPath: join(targetFolder, 'flag') })
+    : { started: true };
+  const sessionMissing = needsSession && !session.started;
   try {
     for (const { request, drive } of REQUESTS) {
       if (!selected(request)) { continue; }
+      if (sessionMissing && SESSION_REQUESTS.includes(request)) {
+        await picture(page, `java-dap-${request}`);
+        context.say(dapLine({ request, ok: false, detail: 'no debug session started: the Debug view shows no session' }));
+        continue;
+      }
       let outcome;
       if (drive === null) {
         outcome = { notBuilt: true };
@@ -204,7 +215,7 @@ export async function runDapChecks(context) {
           outcome = { ok: false, detail: `could not be driven: ${error.message}` };
         }
       }
-      await picture(page, outcome.point ?? { x: 0, y: 0 });
+      await picture(page, `java-dap-${request}`);
       if (outcome.notBuilt) {
         context.say(notBuiltDebugLine(request));
       } else {
@@ -214,4 +225,40 @@ export async function runDapChecks(context) {
   } finally {
     child.kill();
   }
+}
+
+/** The Loop program of the project folder: it waits until the flag file named by its first argument exists. */
+const PROJECT_LOOP_SOURCE = 'package demo.a;\n\npublic class Loop {\n  public static void main(String[] args) throws Exception {\n'
+  + '    while (!new java.io.File(args[0]).exists()) { Thread.sleep(200); }\n  }\n}\n';
+
+/**
+ * Starts a debug session in the window: writes .theia/launch.json (one jawata launch configuration for demo.a.Loop, with the flag
+ * path as its argument) and the Loop source under src/main/java/demo/a, presses F5 and polls until a session shows or docMs has passed.
+ * GUESSES, to be confirmed at the next window run: F5 starts the configuration when the editor or the Debug view has the focus; the
+ * engine finds demo.a.Loop in the project model after the file is written; the selector below (.theia-debug-session, or a Pause title
+ * or aria-label) is the session's element in the window.
+ *
+ * @param {{page: object, sleep: function, wait: {settleMs: number, pollMs: number, docMs: number}, projectFolder: string, flagPath: string}} options the window, the wait helper and the folders
+ * @returns {Promise<{started: boolean}>} started true when a session shows within docMs, else false
+ */
+export async function startDebugSession({ page, sleep, wait, projectFolder, flagPath }) {
+  const configDir = join(projectFolder, '.theia');
+  mkdirSync(configDir, { recursive: true });
+  const launch = { version: '0.2.0', configurations: [{ type: 'jawata', request: 'launch', name: 'Loop', mainClass: 'demo.a.Loop', args: [flagPath] }] };
+  writeFileSync(join(configDir, 'launch.json'), JSON.stringify(launch, null, 2));
+  const sourceFolder = join(projectFolder, 'src', 'main', 'java', 'demo', 'a');
+  mkdirSync(sourceFolder, { recursive: true });
+  writeFileSync(join(sourceFolder, 'Loop.java'), PROJECT_LOOP_SOURCE);
+  await sleep(wait.settleMs);
+  await sleep(wait.settleMs);
+  await page.keyboard.press('F5');
+  const until = Date.now() + wait.docMs;
+  while (Date.now() < until) {
+    const shown = await page.evaluate(() => document.querySelector('.theia-debug-session') !== null
+      || [...document.querySelectorAll('[title], [aria-label]')]
+        .some(el => (el.getAttribute('title') || el.getAttribute('aria-label') || '').startsWith('Pause')));
+    if (shown) return { started: true };
+    await sleep(wait.pollMs);
+  }
+  return { started: false };
 }

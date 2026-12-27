@@ -34,6 +34,7 @@ import { appFailureBlock } from './window-reads.mjs';
 import { pressChord } from './java-commands-keys.mjs';
 import { serveGate, bridgeGate, startBridgeOf, serverFailureLines } from './java-commands-preflight.mjs';
 import { paletteReading, paletteRowsOf, clickRevealedNode } from './java-commands-window.mjs';
+import { waitForExtension } from './java-commands-ready.mjs';
 import {
   toastReading, moduleInfoReading, pasteReading, snippetReading,
   runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading,
@@ -428,8 +429,9 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
 async function snippetsCheck(page, folders) {
   const snippetsPath = join(PLUGINS_COPY, 'jawata-java', 'extension', 'snippets', 'java.json');
   let prefix = null;
+  let snippets = {};
   try {
-    const snippets = JSON.parse(readFileSync(snippetsPath, 'utf8'));
+    snippets = JSON.parse(readFileSync(snippetsPath, 'utf8'));
     const first = Object.values(snippets)[0];
     prefix = Array.isArray(first?.prefix) ? first.prefix[0] : first?.prefix;
   } catch (error) {
@@ -454,7 +456,7 @@ async function snippetsCheck(page, folders) {
   await pressChord(page, 'Control+Space');
   await sleep(800);
   const widget = await page.evaluate(() => document.querySelector('.suggest-widget')?.innerText ?? '');
-  const line = snippetReading({ snippets: prefix ? [prefix] : [], typed: prefix, widgetTexts: [widget] });
+  const line = snippetReading({ snippets, typed: prefix, widgetTexts: [widget] });
   await reportLine(page, 'snippets', line);
   return !line.startsWith('FAIL');
 }
@@ -537,6 +539,7 @@ async function main() {
     const pages = await browser.pages();
     const page = pages[0];
     await sleep(3000);
+    await waitForExtension({ page, sleep, waitMs: 120000, pollMs: 2000 });
     const ctx = { engineJar, javaCommand, serve, appPid: app.child.pid };
     const ok = await runCommands(page, folders, say, ctx);
     failures += ok.filter((value) => !value).length;
@@ -555,7 +558,7 @@ async function main() {
       console.log(`PICTURE ${path}`);
     };
     // The three settings run before the debugger part, so the debugger part stays last.
-    const settingsContext = { page, say, picture, sleep, wait: { settleMs: WAIT.settleMs, pollMs: WAIT.pollMs, docMs: WAIT.docMs }, projectFolder: PROJECT, javaCommand, shotsFolder: SHOTS, homeFolder: folders.home, scratchFolder: join(SHOTS, 'settings'), openFolder: (page, folder) => openFolderInPopUp(page, folder) };
+    const settingsContext = { page, say, picture, sleep, wait: { settleMs: WAIT.settleMs, pollMs: WAIT.pollMs, docMs: WAIT.docMs }, projectFolder: PROJECT, javaCommand, shotsFolder: SHOTS, homeFolder: folders.home, scratchFolder: join(SHOTS, 'settings'), openFolder: (page, folder) => openFolderInPopUp(page, folder), pressChord };
     if (wanted('java-setting-formatter-profile')) {
       try {
         if (!(await runFormatterSetting(settingsContext))) failures += 1;

@@ -182,7 +182,7 @@ export async function runAnnotationSetting(context) {
     await runPalette(page, sleep, 'Compile Workspace');
 
     step = 'open Hello.java';
-    await page.keyboard.press('Control+P');
+    await context.pressChord(page, 'Control+P');
     await sleep(300);
     await page.keyboard.type('Hello.java');
     await sleep(300);
