@@ -32,10 +32,12 @@ import { makeRunFolders, removeRunFolders, stopApp } from './window-profile.mjs'
 import {
   toastReading, moduleInfoReading, pasteReading, snippetReading,
   runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading,
-  settingNotBuiltLine,
 } from './java-commands-reads.mjs';
 import { runDapChecks } from './java-commands-dap.mjs';
 import { parseOnly } from './java-commands-select.mjs';
+import { prepareFormatterFixture, runFormatterSetting } from './java-setting-formatter.mjs';
+import { prepareAnnotationFixture, runAnnotationSetting } from './java-setting-annotation.mjs';
+import { runRuntimesSetting } from './java-setting-runtimes.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SHOTS = '/tmp/28l-java-commands-check';
@@ -272,7 +274,7 @@ function copyPlugins(chatSource) {
 }
 
 /** Fresh fixture folders under SHOTS: the Maven project, the second project, the paste source and the extra library folder. */
-function freshFixtures() {
+function freshFixtures(javaCommand) {
   rmSync(PROJECT, { recursive: true, force: true });
   rmSync(PROJECT2, { recursive: true, force: true });
   rmSync(PASTE_SRC, { recursive: true, force: true });
@@ -293,6 +295,15 @@ function freshFixtures() {
   writeFileSync(join(PASTE_SRC, 'Pasted.java'), 'package wrong.place;\npublic class Pasted {}\n');
   mkdirSync(join(PROJECT, 'demo-paste-src'), { recursive: true });
   cpSync(join(PASTE_SRC, 'Pasted.java'), join(PROJECT, 'demo-paste-src', 'Pasted.java'));
+  const settingsFolder = join(SHOTS, 'settings');
+  rmSync(settingsFolder, { recursive: true, force: true });
+  mkdirSync(settingsFolder, { recursive: true });
+  if (wanted('java-setting-formatter-profile')) {
+    prepareFormatterFixture({ projectFolder: PROJECT, scratchFolder: settingsFolder, javaCommand });
+  }
+  if (wanted('java-setting-annotation-processing')) {
+    prepareAnnotationFixture({ projectFolder: PROJECT, scratchFolder: settingsFolder, javaCommand });
+  }
 }
 
 /** Runs one palette command: F1, the title with its prefix, Enter. Real input only; no posted call. */
@@ -485,7 +496,12 @@ async function main() {
     console.log(`FAIL java-commands-check: the built extension lacks ${missing.join(', ')}: run package-build for packages/vscode-java in /tmp/28l-chat-merge first`);
     process.exit(2);
   }
-  freshFixtures();
+  const javaCommand = javaProgramPath({ javaHome: process.env.JAVA_HOME, pathText: process.env.PATH, exists: existsSync });
+  if (javaCommand === null) {
+    console.log('FAIL java-commands-check: no java program: JAVA_HOME and PATH name none');
+    return 2;
+  }
+  freshFixtures(javaCommand);
   const serve = serveReading(readFileSync(SERVE_JSON, 'utf8'));
   let puppeteer;
   try {
@@ -499,11 +515,6 @@ async function main() {
   let app = null;
   let failures = 0;
   try {
-    const javaCommand = javaProgramPath({ javaHome: process.env.JAVA_HOME, pathText: process.env.PATH, exists: existsSync });
-    if (javaCommand === null) {
-      console.log('FAIL java-commands-check: no java program: JAVA_HOME and PATH name none');
-      return 2;
-    }
     const standIn = makeStandInPath(folders.home);
     assertNoRealAgent(standIn, standIn);
     app = await startApp({ folders, standIn, engineJar, javaCommand, serve, workspace: PROJECT });
@@ -516,16 +527,38 @@ async function main() {
     const ok = await runCommands(page, folders, say, ctx);
     failures += ok.filter((value) => !value).length;
     if (wanted('java-cmd-snippets') && !(await snippetsCheck(page, folders))) failures += 1;
-    // The three settings are read as NOT BUILT until the engine route is in place.
-    if (wanted('jawata.formatter.profile')) say(settingNotBuiltLine('jawata.formatter.profile'));
-    if (wanted('jawata.annotation.processing')) say(settingNotBuiltLine('jawata.annotation.processing'));
-    if (wanted('jawataJava.runtimes')) say(settingNotBuiltLine('jawataJava.runtimes'));
     // The picture the debugger checks take: page and point, the picture printed as PICTURE <path> before the READ line.
     const picture = async (page, point) => {
       const path = join(SHOTS, `${point}.png`);
       await page.screenshot({ path });
       console.log(`PICTURE ${path}`);
     };
+    // The three settings run before the debugger part, so the debugger part stays last.
+    const settingsContext = { page, say, picture, sleep, wait: { settleMs: WAIT.settleMs, pollMs: WAIT.pollMs, docMs: WAIT.docMs }, projectFolder: PROJECT, javaCommand, shotsFolder: SHOTS, homeFolder: folders.home, scratchFolder: join(SHOTS, 'settings'), openFolder: (page, folder) => openFolderInPopUp(page, folder) };
+    if (wanted('java-setting-formatter-profile')) {
+      try {
+        if (!(await runFormatterSetting(settingsContext))) failures += 1;
+      } catch (error) {
+        console.log(`READ java-setting-formatter-profile: FAIL ${String(error.message ?? error).slice(0, 160)}`);
+        failures += 1;
+      }
+    }
+    if (wanted('java-setting-annotation-processing')) {
+      try {
+        if (!(await runAnnotationSetting(settingsContext))) failures += 1;
+      } catch (error) {
+        console.log(`READ java-setting-annotation-processing: FAIL ${String(error.message ?? error).slice(0, 160)}`);
+        failures += 1;
+      }
+    }
+    if (wanted('java-setting-runtimes')) {
+      try {
+        if (!(await runRuntimesSetting(settingsContext))) failures += 1;
+      } catch (error) {
+        console.log(`READ java-setting-runtimes: FAIL ${String(error.message ?? error).slice(0, 160)}`);
+        failures += 1;
+      }
+    }
     const dapCalls = dapOnly === null || dapOnly.length > 0;
     if (dapCalls) await runDapChecks({ page, say, picture, sleep, wait: { settleMs: WAIT.settleMs, pollMs: WAIT.pollMs, docMs: WAIT.docMs }, projectFolder: PROJECT, javaCommand, shotsFolder: SHOTS, only: dapOnly }).catch((error) => {
       failures += 1;

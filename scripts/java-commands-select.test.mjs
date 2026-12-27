@@ -38,12 +38,18 @@ test('an empty value gives the empty-value message', () => {
   assert.deepEqual(parseOnly(['--only=']), { ok: false, message: '--only needs at least one READ name' });
 });
 
-test('the three settings names are accepted', () => {
-  const names = ['jawata.formatter.profile', 'jawata.annotation.processing', 'jawataJava.runtimes'];
+test('the three new settings names are accepted', () => {
+  const names = ['java-setting-formatter-profile', 'java-setting-annotation-processing', 'java-setting-runtimes'];
   assert.deepEqual(parseOnly([`--only=${names.join(',')}`]), {
     ok: true,
-    selected: ['jawata.formatter.profile', 'jawata.annotation.processing', 'jawataJava.runtimes'],
+    selected: ['java-setting-formatter-profile', 'java-setting-annotation-processing', 'java-setting-runtimes'],
   });
+});
+
+test('the three old settings names give unknown name', () => {
+  for (const name of ['jawata.formatter.profile', 'jawata.annotation.processing', 'jawataJava.runtimes']) {
+    assert.deepEqual(parseOnly([`--only=${name}`]), { ok: false, message: `unknown name ${name}` });
+  }
 });
 
 test('ALL_READ_NAMES has 22 entries and its java-cmd part equals JAVA_COMMAND_SHORTS prefixed with java-cmd-, then the snippets name', () => {

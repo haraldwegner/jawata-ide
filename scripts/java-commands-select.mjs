@@ -2,7 +2,7 @@
 // Usage: --only=<READ name>[,<READ name>...]
 //
 // ALL_READ_NAMES lists every READ name the check can print, in print order: the thirteen java-cmd-<short> names (the shorts of
-// JAVA_COMMAND_SHORTS in java-commands-reads.mjs), the six java-dap-<request> names, and the three setting names.
+// JAVA_COMMAND_SHORTS in java-commands-reads.mjs), the six java-dap-<request> names, and the three java-setting-* names (java-setting-formatter-profile, java-setting-annotation-processing, java-setting-runtimes).
 // parseOnly(argv) reads the --only argument: none gives { ok: true, selected: null } (everything runs); otherwise it gives the
 // selected names in ALL_READ_NAMES order, each once, with spaces around a name ignored. An unknown name or an empty value gives
 // { ok: false, message }. Node built-ins only; it imports nothing from the driver.
@@ -27,9 +27,9 @@ export const ALL_READ_NAMES = [
   'java-dap-restart',
   'java-dap-exception-breakpoints',
   'java-dap-function-breakpoints',
-  'jawata.formatter.profile',
-  'jawata.annotation.processing',
-  'jawataJava.runtimes',
+  'java-setting-formatter-profile',
+  'java-setting-annotation-processing',
+  'java-setting-runtimes',
 ];
 
 const ONLY_PREFIX = '--only=';

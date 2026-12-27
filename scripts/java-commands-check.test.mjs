@@ -92,7 +92,7 @@ test('every READ line goes through the one helper that takes the picture first, 
     }
   });
   const helper = SOURCE.slice(SOURCE.indexOf('async function reportLine('));
-  assert.ok(helper.indexOf('picture(') < helper.indexOf('say('), 'the helper takes the picture before it prints');
+  assert.ok(helper.indexOf('page.screenshot(') < helper.indexOf('console.log(line)'), 'the helper takes the picture before it prints');
 });
 
 test('the driver has a 900 s deadline constant and prints the not reached before the 900 s limit text', () => {
@@ -100,13 +100,69 @@ test('the driver has a 900 s deadline constant and prints the not reached before
   assert.ok(SOURCE.includes('not reached before the 900 s limit'));
 });
 
-test('the driver prints the three settingNotBuiltLine lines for the settings', () => {
-  const calls = SOURCE.match(/settingNotBuiltLine\(/g) ?? [];
-  assert.equal(calls.length >= 3, true, 'at least three settingNotBuiltLine calls');
-  for (const name of ['jawata.formatter.profile', 'jawata.annotation.processing', 'jawataJava.runtimes']) {
-    assert.ok(SOURCE.includes(name), `setting ${name} is named`);
+test('the driver imports the five setting exports from the three setting modules', () => {
+  assert.match(SOURCE, /import \{[^}]*\bprepareFormatterFixture\b[^}]*\brunFormatterSetting\b[^}]*\} from '\.\/java-setting-formatter\.mjs'/);
+  assert.match(SOURCE, /import \{[^}]*\bprepareAnnotationFixture\b[^}]*\brunAnnotationSetting\b[^}]*\} from '\.\/java-setting-annotation\.mjs'/);
+  assert.match(SOURCE, /import \{[^}]*\brunRuntimesSetting\b[^}]*\} from '\.\/java-setting-runtimes\.mjs'/);
+});
+
+test('the driver no longer names settingNotBuiltLine', () => {
+  assert.doesNotMatch(SOURCE, /settingNotBuiltLine/);
+});
+
+test('the driver runs each setting guarded by its new name, in order, before runDapChecks', () => {
+  const runs = [
+    ['java-setting-formatter-profile', 'runFormatterSetting'],
+    ['java-setting-annotation-processing', 'runAnnotationSetting'],
+    ['java-setting-runtimes', 'runRuntimesSetting'],
+  ];
+  let last = -1;
+  for (const [name, fn] of runs) {
+    const guard = SOURCE.indexOf(`wanted('${name}')`);
+    const call = SOURCE.indexOf(`${fn}(settingsContext)`);
+    assert.ok(guard > 0 && call > guard, `${fn} runs under wanted('${name}')`);
+    assert.ok(call > last, `${fn} comes after the previous setting`);
+    last = call;
   }
-  assert.doesNotMatch(SOURCE, /jawataJava\.runtimes \(waits/);
+  assert.ok(last < SOURCE.indexOf('runDapChecks({'), 'the three settings run before runDapChecks');
+});
+
+test('freshFixtures calls both prepare functions with a settings scratch folder under SHOTS', () => {
+  const start = SOURCE.indexOf('function freshFixtures(');
+  const body = SOURCE.slice(start, SOURCE.indexOf('function runPalette', start));
+  assert.match(body, /prepareFormatterFixture\(\{[^}]*scratchFolder[^}]*\}\)/s);
+  assert.match(body, /prepareAnnotationFixture\(\{[^}]*scratchFolder[^}]*\}\)/s);
+  assert.match(body, /wanted\('java-setting-formatter-profile'\)/);
+  assert.match(body, /wanted\('java-setting-annotation-processing'\)/);
+  assert.match(body, /join\(SHOTS, 'settings'\)/);
+});
+
+test('main resolves javaProgramPath before freshFixtures, and freshFixtures takes javaCommand', () => {
+  const main = SOURCE.indexOf('async function main(');
+  const resolve = SOURCE.indexOf('javaProgramPath({', main);
+  const fresh = SOURCE.indexOf('freshFixtures(javaCommand)', main);
+  assert.ok(resolve > 0 && fresh > resolve, 'javaProgramPath is resolved before the freshFixtures call');
+  assert.match(SOURCE, /function freshFixtures\(javaCommand\)/);
+});
+
+test('settingsContext carries the ten keys and no serve, engineToken or token', () => {
+  const start = SOURCE.indexOf('const settingsContext = {');
+  assert.ok(start > 0, 'settingsContext is built');
+  const block = SOURCE.slice(start, SOURCE.indexOf('};', start));
+  for (const key of ['page', 'say', 'picture', 'sleep', 'wait', 'projectFolder', 'javaCommand', 'shotsFolder', 'homeFolder', 'scratchFolder', 'openFolder']) {
+    assert.match(block, new RegExp(`\\b${key}\\b`), `settingsContext names ${key}`);
+  }
+  assert.doesNotMatch(block, /\b(serve|engineToken|token)\b/);
+});
+
+test('settingsContext hands openFolder on to openFolderInPopUp with the page and the folder', () => {
+  const start = SOURCE.indexOf('const settingsContext = {');
+  const block = SOURCE.slice(start, SOURCE.indexOf('};', start));
+  assert.match(block, /openFolder:\s*\(page,\s*folder\)\s*=>\s*openFolderInPopUp\(page,\s*folder\)/);
+});
+
+test('the picture helper is defined before the settings block', () => {
+  assert.ok(SOURCE.indexOf('const picture = async (page, point)') < SOURCE.indexOf('const settingsContext = {'));
 });
 
 test('the driver never prints the engine token or the serve key', () => {
@@ -250,13 +306,6 @@ test('the runDapChecks context has a wait object and a picture that takes page a
 
 test('no void line of an identifier remains in the driver', () => {
   assert.doesNotMatch(SOURCE, /^\s*void \w+;/m);
-});
-
-test('settingNotBuiltLine is called with the three bare names and never with a parenthesis in the name', () => {
-  assert.match(SOURCE, /settingNotBuiltLine\('jawata\.formatter\.profile'\)/);
-  assert.match(SOURCE, /settingNotBuiltLine\('jawata\.annotation\.processing'\)/);
-  assert.match(SOURCE, /settingNotBuiltLine\('jawataJava\.runtimes'\)/);
-  assert.doesNotMatch(SOURCE, /settingNotBuiltLine\('[^']*\(/);
 });
 
 test('PALETTE lists list-source-paths between add-source-path and remove-source-path', () => {
