@@ -21,7 +21,7 @@
 //  - the snippets prefix is read from snippets/java.json of the copy (the first prefix in that file).
 //  - the debug port is a free port chosen at start and waited for up to 120000 ms (window-profile.mjs freePort and waitForDebugPort).
 import { execFileSync, spawn } from 'node:child_process';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchArgumentsWithPlugins, lspRequestBytes, lspNotificationBytes, lspAnswerOf, mavenAsksPlan, mavenAnswerSettled, javaProgramPath, pickerAnswerPath, openLabelOf, acceptButtonLabelled } from './java-maven-reads.mjs';
@@ -31,6 +31,9 @@ import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogButtons, dialogAction, pathFieldIn, dialogClosed } from './comments-reads.mjs';
 import { makeRunFolders, removeRunFolders, stopApp, freePort, waitForDebugPort } from './window-profile.mjs';
 import { appFailureBlock } from './window-reads.mjs';
+import { pressChord } from './java-commands-keys.mjs';
+import { serveGate, bridgeGate, startBridgeOf, serverFailureLines } from './java-commands-preflight.mjs';
+import { paletteReading, paletteRowsOf, clickRevealedNode } from './java-commands-window.mjs';
 import {
   toastReading, moduleInfoReading, pasteReading, snippetReading,
   runtimeReading, sourcePathReading, symbolsReading, bridgeRestartReading, errorToastReading,
@@ -218,15 +221,7 @@ function makeExtraJars(javaCommand) {
  * GUESS: the row is a `.theia-TreeNode` element; confirm on the first window run.
  */
 async function clickExplorerNode(page, name) {
-  const point = await page.evaluate((text) => {
-    const row = [...document.querySelectorAll('.theia-TreeNode')].find((el) => el.innerText.trim() === text);
-    if (!row) return null;
-    const box = row.getBoundingClientRect();
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  }, name);
-  if (point === null) throw new Error(`explorer node ${name} not found`);
-  await page.mouse.click(point.x, point.y);
-  await sleep(WAIT.settleMs);
+  await clickRevealedNode({ page, name, sleep, settleMs: WAIT.settleMs });
 }
 
 // The --only selection is read before anything starts: a refused argument ends the run with exit 2.
@@ -302,6 +297,11 @@ async function runPalette(page, title) {
   await sleep(500);
   await page.keyboard.type(`jawata Java: ${title}`);
   await sleep(500);
+  const notListed = paletteReading({ typed: `jawata Java: ${title}`, rows: await paletteRowsOf(page) });
+  if (notListed !== null) {
+    await page.keyboard.press('Escape');
+    throw new Error(notListed);
+  }
   await page.keyboard.press('Enter');
   await sleep(1500);
 }
@@ -411,10 +411,10 @@ async function effectReadingOf({ short, title, page, folders, ctx }) {
     const copied = join(PROJECT, 'demo-paste-src', 'Pasted.java');
     const before = readFileSync(copied, 'utf8');
     await clickExplorerNode(page, 'Pasted.java');
-    await page.keyboard.press('Control+C');
+    await pressChord(page, 'Control+C');
     await sleep(WAIT.settleMs);
     await clickExplorerNode(page, 'b');
-    await page.keyboard.press('Control+V');
+    await pressChord(page, 'Control+V');
     await sleep(WAIT.settleMs);
     await runPalette(page, title);
     const pastedPath = join(PROJECT, 'src', 'main', 'java', 'demo', 'b', 'Pasted.java');
@@ -436,7 +436,7 @@ async function snippetsCheck(page, folders) {
     await reportLine(page, 'snippets', `FAIL snippets: ${String(error.message).slice(0, 160)}`);
     return false;
   }
-  await page.keyboard.press('Control+P');
+  await pressChord(page, 'Control+P');
   await sleep(500);
   await page.keyboard.type('Hello.java');
   await sleep(500);
@@ -451,7 +451,7 @@ async function snippetsCheck(page, folders) {
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   await page.keyboard.type(String(prefix ?? ''));
-  await page.keyboard.press('Control+Space');
+  await pressChord(page, 'Control+Space');
   await sleep(800);
   const widget = await page.evaluate(() => document.querySelector('.suggest-widget')?.innerText ?? '');
   const line = snippetReading({ snippets: prefix ? [prefix] : [], typed: prefix, widgetTexts: [widget] });
@@ -463,7 +463,7 @@ async function snippetsCheck(page, folders) {
 async function startApp({ folders, standIn, engineJar, javaCommand, serve, workspace }) {
   const configDir = join(folders.home, '.theia');
   mkdirSync(configDir, { recursive: true });
-  writeFileSync(join(configDir, 'settings.json'), JSON.stringify(realServerSettings(engineJar, javaCommand, serve)));
+  writeFileSync(join(configDir, 'settings.json'), JSON.stringify(realServerSettings(engineJar, javaCommand, serve)), { mode: 0o600 });
   const env = { ...uxLaunchEnvironment(process.env, { home: folders.home, standIn }), THEIA_CONFIG_DIR: configDir };
   const port = await freePort();
   const args = launchArgumentsWithPlugins(commentsLaunchArguments(ROOT, port, folders.profile, workspace), PLUGINS_COPY);
@@ -498,8 +498,19 @@ async function main() {
     console.log('FAIL java-commands-check: no java program: JAVA_HOME and PATH name none');
     return 2;
   }
-  freshFixtures(javaCommand);
+  const serveExists = existsSync(SERVE_JSON);
+  const served = serveGate({ exists: serveExists, mtimeMs: serveExists ? statSync(SERVE_JSON).mtimeMs : 0, nowMs: Date.now(), text: serveExists ? readFileSync(SERVE_JSON, 'utf8') : '' });
+  if (!served.ok) {
+    console.log(served.line);
+    return 2;
+  }
   const serve = serveReading(readFileSync(SERVE_JSON, 'utf8'));
+  const bridge = await bridgeGate({ startBridge: () => startBridgeOf({ spawn, javaCommand, engineJar, serve }), waitMs: 6000, sleep, secrets: [serve.engineUrl, serve.engineToken] });
+  if (!bridge.ok) {
+    console.log(bridge.line);
+    return 2;
+  }
+  freshFixtures(javaCommand);
   let puppeteer;
   try {
     puppeteer = await import('puppeteer-core');
@@ -529,7 +540,14 @@ async function main() {
     const ctx = { engineJar, javaCommand, serve, appPid: app.child.pid };
     const ok = await runCommands(page, folders, say, ctx);
     failures += ok.filter((value) => !value).length;
-    if (wanted('java-cmd-snippets') && !(await snippetsCheck(page, folders))) failures += 1;
+    if (wanted('java-cmd-snippets')) {
+      try {
+        if (!(await snippetsCheck(page, folders))) failures += 1;
+      } catch (error) {
+        console.log(`READ java-cmd-snippets: FAIL ${String(error.message ?? error).slice(0, 160)}`);
+        failures += 1;
+      }
+    }
     // The picture the debugger checks take: page and point, the picture printed as PICTURE <path> before the READ line.
     const picture = async (page, point) => {
       const path = join(SHOTS, `${point}.png`);
@@ -571,6 +589,14 @@ async function main() {
     console.log(`FAIL java-commands-check: ${String(error.message ?? error).slice(0, 160)}`);
     failures += 1;
   } finally {
+    if (app && failures > 0) {
+      try {
+        const secrets = [serve.engineUrl, serve.engineToken];
+        for (const line of serverFailureLines(readFileSync(app.logPath, 'utf8'), secrets)) console.log(line);
+      } catch {
+        console.log('java-commands-check: the app log could not be read for the server lines');
+      }
+    }
     if (app) await stopApp(app.child);
     removeRunFolders(folders);
   }
