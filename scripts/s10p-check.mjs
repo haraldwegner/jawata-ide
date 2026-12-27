@@ -33,7 +33,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
 import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, doorFileReading, servedRefusalLine, seatNamesReading, seatBrainOf, engineRefusalReading, servedStudioSettings, screensRequestText, sseFramesOf, screensAnswerOf, blankBrainChange, workflowRefusalReading, WORKFLOW_REFUSAL_REASONS } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, doorFileReading, servedRefusalLine, seatNamesReading, seatBrainOf, engineRefusalReading, servedStudioSettings, screensRequestText, sseFramesOf, screensAnswerOf, blankBrainChange, workflowRefusalReading, WORKFLOW_REFUSAL_REASONS, workflowBoxesReading, workflowFailLine } from './s10p-reads.mjs';
 import { serveReading } from './java-real-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
@@ -173,7 +173,19 @@ function stopStandIn(handoffDir) {
  * elements the page draws are read. Every miss is a FAIL line naming what was not found. Nothing is posted and no engine call is made here.
  */
 async function workflowRefusal({ frame, page, labels, say }) {
-  const failWith = async (what) => say(`READ seats-refused-reason: FAIL ${what}, the Workflow tab reads ${collapsed(await frameText(frame), 160)}`);
+  // Every failure exit: one picture first, then the boxes the page draws and the error texts it draws, in the FAIL line.
+  const failWith = async (what) => {
+    const shotFail = join(SHOTS, 's10p-workflow-fail.png');
+    try {
+      await page.screenshot({ path: shotFail });
+      say(`PICTURE ${shotFail}`);
+    } catch {
+      // No picture: the reading below stands.
+    }
+    const boxNames = await frame.$$eval('.box', (boxes) => boxes.map((box) => box.querySelector('.n')?.textContent.trim() ?? ''));
+    const errors = await frame.$$eval('.project-error', (elements) => elements.map((element) => element.textContent));
+    say(workflowFailLine({ what, boxNames, errors }));
+  };
   const workflowIndex = labels.indexOf(WORKFLOW_TAB);
   if (workflowIndex === -1) return failWith(`no tab named ${WORKFLOW_TAB}`);
   const buttons = await frame.$$(TAB_SELECTOR);
@@ -192,6 +204,15 @@ async function workflowRefusal({ frame, page, labels, say }) {
     unlocked = await frame.evaluate(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Unlocked'));
     if (!unlocked) await sleep(WAIT.pollMs);
   }
+  // The seat boxes are drawn once the Workflow tab has answered: they are waited for, up to WAIT.switchMs, before the drag.
+  const boxesUntil = Date.now() + WAIT.switchMs;
+  const readBoxNames = () => frame.$$eval('.box', (boxes) => boxes.map((box) => box.querySelector('.n')?.textContent.trim() ?? ''));
+  let boxes = workflowBoxesReading({ boxNames: await readBoxNames(), want: ['pm', 'developer'] });
+  while (!boxes.ready && Date.now() < boxesUntil) {
+    await sleep(WAIT.pollMs);
+    boxes = workflowBoxesReading({ boxNames: await readBoxNames(), want: ['pm', 'developer'] });
+  }
+  if (!boxes.ready) return failWith(`the ${boxes.missing[0]} box was not found`);
   const dragged = await frame.evaluate((names) => {
     const boxOf = (name) => [...document.querySelectorAll('.box')].find((box) => box.querySelector('.n')?.textContent.trim() === name);
     const from = boxOf(names.from);
@@ -207,7 +228,7 @@ async function workflowRefusal({ frame, page, labels, say }) {
   }, { from: 'pm', to: 'developer' });
   if (dragged.missing !== undefined) return failWith(`the ${dragged.missing} box was not found`);
   if (dragged.notDraggable) {
-    return say(`READ seats-refused-reason: FAIL the pm box is not draggable (the seat has no seat file); the page reads ${collapsed(await frameText(frame), 160)}`);
+    return failWith('the pm box is not draggable (the seat has no seat file)');
   }
   const readDrawn = () => frame.$$eval('.project-error', (elements) => elements.map((element) => element.textContent));
   const drawnUntil = Date.now() + WAIT.switchMs;

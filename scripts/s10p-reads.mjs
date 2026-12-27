@@ -380,6 +380,31 @@ export const BRAIN_REFUSAL_REASON = 'A brain change names no brain.';
 export const WORKFLOW_REFUSAL_REASONS = ['the engine would refuse this tree', 'pm: its chain of parent never reaches main (a cycle)'];
 
 /**
+ * The readiness of the Workflow tab's seat boxes: ready when every name of `want` is one of the drawn box names; `missing` lists the
+ * names of `want` not drawn, in the order of `want`.
+ *
+ * @param {{ boxNames: string[], want: string[] }} input
+ * @returns {{ ready: boolean, missing: string[] }}
+ */
+export function workflowBoxesReading({ boxNames, want }) {
+  const missing = want.filter((name) => !boxNames.includes(name));
+  return { ready: missing.length === 0, missing };
+}
+
+/**
+ * The FAIL line of a failed Workflow tab step: the reason, the seat box names drawn (cut to 300 characters, or `none`), and the
+ * error texts drawn (cut to 160 characters, or `none`).
+ *
+ * @param {{ what: string, boxNames: string[], errors: string[] }} input
+ * @returns {string}
+ */
+export function workflowFailLine({ what, boxNames, errors }) {
+  const boxes = boxNames.length === 0 ? 'none' : collapsed(boxNames.join(' '), 300);
+  const texts = errors.length === 0 ? 'none' : collapsed(errors.join(' '), 160);
+  return `READ seats-refused-reason: FAIL ${what}; the Workflow tab draws these seat boxes: ${boxes}; its error texts: ${texts}`;
+}
+
+/**
  * The READ line of the refusal the Workflow tab draws: ok with the drawn text (collapsed, cut to 300 characters) when the joined drawn
  * text holds every WORKFLOW_REFUSAL_REASONS text; else FAIL with its first 160 characters; FAIL naming that nothing was drawn when it is empty.
  *

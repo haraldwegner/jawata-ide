@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, BRAIN_REFUSAL_REASON } from './s10p-reads.mjs';
 import * as served from './s10p-reads.mjs';
 import { workflowRefusalReading, WORKFLOW_REFUSAL_REASONS } from './s10p-reads.mjs';
+import { workflowBoxesReading, workflowFailLine } from './s10p-reads.mjs';
 
 // The text the Screens frame reads with the Seats tab open and no refusal shown (the page text of the failed job).
 const PAGE_TEXT = 'jawata-ide 1 workspace · 1 project Dashboard Memory Reporting Seats Workflow Comments Settings Help Configuration standin-engine-marker Save as… You type these On standin-seat (//standin) stand-in seat Engines · standin-version (1 running)';
@@ -534,4 +535,83 @@ test('C5n: the driver no longer says no seat control is clicked', () => {
 
 test("C5n: the driver keeps the direct engine call of seatChange", () => {
   assert.ok(DRIVER_TEXT().includes("engineScreensCall('seatChange'"));
+});
+
+// C5n dev 4: the Workflow tab's seat boxes are waited for, and a failed step says which boxes and error texts the page drew.
+test('C5n dev 4: boxes with pm and developer among them are ready, with no missing name', () => {
+  assert.deepEqual(
+    workflowBoxesReading({ boxNames: ['main', 'pm', 'developer'], want: ['pm', 'developer'] }),
+    { ready: true, missing: [] },
+  );
+});
+
+test('C5n dev 4: boxes without pm and developer are not ready, and both names are missing in the order of want', () => {
+  assert.deepEqual(
+    workflowBoxesReading({ boxNames: ['main', 'architect'], want: ['pm', 'developer'] }),
+    { ready: false, missing: ['pm', 'developer'] },
+  );
+});
+
+test('C5n dev 4: no boxes at all is not ready, and every wanted name is missing', () => {
+  assert.deepEqual(
+    workflowBoxesReading({ boxNames: [], want: ['pm', 'developer'] }),
+    { ready: false, missing: ['pm', 'developer'] },
+  );
+});
+
+test('C5n dev 4: boxes with pm but no developer are not ready, and developer is the one missing', () => {
+  assert.deepEqual(
+    workflowBoxesReading({ boxNames: ['main', 'pm'], want: ['pm', 'developer'] }),
+    { ready: false, missing: ['developer'] },
+  );
+});
+
+test('C5n dev 4: workflowFailLine with no error texts says the boxes drawn and none for the error texts', () => {
+  assert.equal(
+    workflowFailLine({ what: 'the pm box was not found', boxNames: ['main', 'architect'], errors: [] }),
+    'READ seats-refused-reason: FAIL the pm box was not found; the Workflow tab draws these seat boxes: main architect; its error texts: none',
+  );
+});
+
+test('C5n dev 4: workflowFailLine with no boxes says none for the boxes and gives the error text', () => {
+  assert.equal(
+    workflowFailLine({ what: 'the pm box was not found', boxNames: [], errors: ['Error: the studio door was not found'] }),
+    'READ seats-refused-reason: FAIL the pm box was not found; the Workflow tab draws these seat boxes: none; its error texts: Error: the studio door was not found',
+  );
+});
+
+test('C5n dev 4: workflowFailLine cuts the seat boxes part to exactly 300 characters', () => {
+  const joined = ['a'.repeat(250), 'b'.repeat(250)].join(' ');
+  const line = workflowFailLine({ what: 'w', boxNames: ['a'.repeat(250), 'b'.repeat(250)], errors: [] });
+  assert.equal(line, `READ seats-refused-reason: FAIL w; the Workflow tab draws these seat boxes: ${joined.slice(0, 300)}; its error texts: none`);
+});
+
+test('C5n dev 4: workflowFailLine cuts the error texts part to exactly 160 characters', () => {
+  const line = workflowFailLine({ what: 'w', boxNames: [], errors: ['x'.repeat(400)] });
+  assert.equal(line, `READ seats-refused-reason: FAIL w; the Workflow tab draws these seat boxes: none; its error texts: ${'x'.repeat(160)}`);
+});
+
+test('C5n dev 4: the driver names workflowBoxesReading, workflowFailLine and the fail picture s10p-workflow-fail.png', () => {
+  const text = DRIVER_TEXT();
+  for (const name of ['workflowBoxesReading', 'workflowFailLine', 's10p-workflow-fail.png']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test('C5n dev 4: the driver holds no old failWith wording, the Workflow tab reads', () => {
+  assert.equal(DRIVER_TEXT().includes(', the Workflow tab reads '), false);
+});
+
+test('C5n dev 4: the driver waits for the seat boxes before the drag, the call before the dragstart dispatch', () => {
+  const text = DRIVER_TEXT();
+  const wait = text.indexOf('workflowBoxesReading(');
+  const drag = text.indexOf("dispatchEvent(new DragEvent('dragstart'");
+  assert.ok(wait !== -1, 'the driver has no workflowBoxesReading call');
+  assert.ok(drag !== -1, 'the driver has no dragstart dispatch');
+  assert.ok(wait < drag, 'the boxes are not waited for before the drag');
+});
+
+test('C5n dev 4: workflowFailLine folds newlines and runs of spaces in the error texts to one space', () => {
+  const line = workflowFailLine({ what: 'w', boxNames: [], errors: ['Error:\n  the  door\n\tlost'] });
+  assert.equal(line, 'READ seats-refused-reason: FAIL w; the Workflow tab draws these seat boxes: none; its error texts: Error: the door lost');
 });
