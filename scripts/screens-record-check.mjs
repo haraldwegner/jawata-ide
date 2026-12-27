@@ -17,7 +17,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
-import { argsFromFixtures, callEnvelopeId, callMessage, callNamesToPost, compareExitCode, compareLine, dispatchComparison, recordSettings, screensArgKeysOf, serveReading } from './screens-record-reads.mjs';
+import { argsFromFixtures, callEnvelopeId, callMessage, callNamesToPost, callsToPost, compareExitCode, compareLine, dispatchComparison, missingDiagLine, noteExtraLine, recordSettings, screensArgKeysOf, serveReading, skippedLine } from './screens-record-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments } from './comments-reads.mjs';
@@ -37,11 +37,24 @@ const DEFAULT_DISPATCHED = '/tmp/c4-live/ide/dispatched.txt';
 // The fixtures of the calls' inputs (the test-resources folder), and the key table of the calls' parameters (screensArgKeys.ts).
 const FIXTURES = process.env.JAWATA_SCREENS_FIXTURES ?? '/tmp/28l-mcp-s6b/org.jawata.mcp.tests/test-resources/screens';
 const ARG_KEYS_TS = '/tmp/28l-chat-merge/packages/vscode/src/host/screensArgKeys.ts';
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, loadMs: 8000, replayMs: 480000 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, loadMs: 8000, callMs: 4000, replayMs: 30000, quietMs: 10000 };
 const TAB_SELECTOR = 'button.tab';
 const ACTIVE_CLASS = 'active';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Waits until the frame's listener has kept a reply for envelope id (window.__c5dLast), at most ms; true when the reply came, false when not
+ * in time (not an error: the DIAG line at the end reports a call missing from the recording).
+ */
+async function awaitReply(frame, id, ms) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await frame.evaluate((envelope) => window.__c5dLast?.[envelope] !== undefined, id)) return true;
+    await sleep(WAIT.pollMs);
+  }
+  return false;
+}
 
 async function debugPortAnswers() {
   try {
@@ -138,8 +151,11 @@ async function main() {
 
   // The studio's calls: the keys of the studio answers file, in its order. A file with no calls is refused before any folder is made.
   const studioText = existsSync(studioAnswersPath) ? readFileSync(studioAnswersPath, 'utf8') : '';
-  const names = callNamesToPost(studioText);
-  if (names.length === 0) {
+  const studioNames = callNamesToPost(studioText);
+  const fixtureTexts = readdirSync(FIXTURES).filter((file) => file.endsWith('.json')).sort().map((file) => readFileSync(join(FIXTURES, file), 'utf8'));
+  const argKeys = screensArgKeysOf(readFileSync(ARG_KEYS_TS, 'utf8'));
+  const { post: names, skipped } = callsToPost(studioText, studioAnswersPath, fixtureTexts, FIXTURES, argKeys);
+  if (studioNames.length === 0) {
     console.log(`READ screens-record: FAIL the studio answers file at ${studioAnswersPath} is missing or holds no calls`);
     return 2;
   }
@@ -212,12 +228,20 @@ async function main() {
 
     // The calls: each studio name is posted from the Screens content frame to its parent, which relays it to the host (see the top
     // comment). The arguments come from the fixtures, in the key order of the key table; no webview id is needed.
-    const fixtureTexts = readdirSync(FIXTURES).filter((file) => file.endsWith('.json')).sort().map((file) => readFileSync(join(FIXTURES, file), 'utf8'));
-    const argKeys = screensArgKeysOf(readFileSync(ARG_KEYS_TS, 'utf8'));
+    for (const entry of skipped) console.log(skippedLine(entry.name, entry.reason));
+    // The last message the content frame received, per envelope id, so a call missing from the recording can be told in its diagnostic line.
+    await frame.evaluate(() => {
+      window.__c5dLast = {};
+      window.addEventListener('message', (event) => {
+        const data = event.data;
+        if (data && typeof data === 'object' && data.id !== undefined) window.__c5dLast[data.id] = data;
+      });
+    });
     const dispatched = [];
     for (const [index, name] of names.entries()) {
       const args = argsFromFixtures(name, fixtureTexts, argKeys);
       await frame.evaluate((message) => window.parent.postMessage(message, '*'), callMessage(callEnvelopeId(index), name, args));
+      await awaitReply(frame, callEnvelopeId(index), WAIT.callMs);
       dispatched.push(name);
     }
     const dispatchedText = dispatched.map((name) => `${name}\n`).join('');
@@ -227,12 +251,31 @@ async function main() {
     const errorFile = `${answersPath}.error`;
     const readAnswers = () => (existsSync(answersPath) ? readFileSync(answersPath, 'utf8') : '');
     const untilReplay = Date.now() + WAIT.replayMs;
+    let seen = -1;
+    let quietSince = Date.now();
     while (Date.now() < untilReplay) {
-      if (existsSync(errorFile) || dispatchComparison(dispatchedText, readAnswers()).missing.length === 0) break;
+      const current = dispatchComparison(dispatchedText, readAnswers());
+      if (existsSync(errorFile) || current.missing.length === 0) break;
+      if (current.recorded.length !== seen) {
+        seen = current.recorded.length;
+        quietSince = Date.now();
+      } else if (Date.now() - quietSince >= WAIT.quietMs) {
+        break;
+      }
       await sleep(WAIT.pollMs);
     }
     const errorText = existsSync(errorFile) ? readFileSync(errorFile, 'utf8') : '';
     const comparison = dispatchComparison(dispatchedText, readAnswers());
+    for (const [index, name] of names.entries()) {
+      if (!comparison.missing.includes(name)) continue;
+      const reply = await frame.evaluate((id) => {
+        const message = window.__c5dLast?.[id];
+        return message === undefined ? undefined : JSON.stringify(message);
+      }, callEnvelopeId(index));
+      console.log(missingDiagLine(name, reply ?? undefined));
+    }
+    const note = noteExtraLine(comparison.extra);
+    if (note !== '') console.log(note);
     console.log(compareLine(comparison, errorText));
     console.log(`DIAG screens-record: answers file ${answersPath}; dispatched file ${dispatchedPath}`);
     code = compareExitCode({ ran, comparison, errorText });

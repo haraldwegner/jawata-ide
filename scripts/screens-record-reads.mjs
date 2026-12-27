@@ -86,7 +86,6 @@ export function compareLine(comparison, errorText) {
   if (comparison.dispatched.length === 0) return 'READ screens-record: FAIL no call was dispatched';
   const parts = [];
   if (comparison.missing.length > 0) parts.push(` missing ${comparison.missing.join(', ')}`);
-  if (comparison.extra.length > 0) parts.push(` extra ${comparison.extra.join(', ')}`);
   if (parts.length > 0) return `READ screens-record: FAIL${parts.join(';')}`;
   return `READ screens-record: ok ${comparison.recorded.length} calls recorded, ${comparison.dispatched.length} dispatched`;
 }
@@ -156,4 +155,54 @@ export function callEnvelopeId(index) {
 export function compareExitCode({ ran, comparison, errorText }) {
   if (!ran) return 2;
   return compareLine(comparison, errorText).startsWith('READ screens-record: ok') ? 0 : 1;
+}
+
+/**
+ * Splits the studio's calls for the posting, in the studio's file order. `post` holds the names to post. `skipped` holds {name, reason}
+ * for the others: a name whose studio entry holds `skipped` gives the reason `the studio answers file marks it skipped (<studioPath>:<line>)`,
+ * the 1-based line of the name's key in studioText; a name no fixture file of fixtureFolder holds (no calls.<name> in any of fixtureTexts)
+ * whose parameters argKeys[name] list gives `no entry for <name> in any fixture file of <folder>; its parameters <keys> need arguments`.
+ * A name no fixture holds with no parameters is posted with no arguments. A text that is not a JSON object gives no calls.
+ */
+export function callsToPost(studioText, studioPath, fixtureTexts, fixtureFolder, argKeys) {
+  const studio = parsedObject(studioText) ?? {};
+  const lines = studioText.split('\n');
+  const held = (name) => fixtureTexts.some((text) => {
+    const calls = parsedObject(text)?.calls;
+    return typeof calls === 'object' && calls !== null && Object.prototype.hasOwnProperty.call(calls, name);
+  });
+  const post = [];
+  const skipped = [];
+  for (const name of callNamesOf(studioText)) {
+    const entry = studio[name];
+    if (entry !== null && typeof entry === 'object' && Object.prototype.hasOwnProperty.call(entry, 'skipped')) {
+      const line = lines.findIndex((text) => new RegExp(`"${name}"\\s*:`).test(text)) + 1;
+      skipped.push({ name, reason: `the studio answers file marks it skipped (${studioPath}:${line})` });
+    } else if (held(name) || (argKeys[name] ?? []).length === 0) {
+      post.push(name);
+    } else {
+      skipped.push({ name, reason: `no entry for ${name} in any fixture file of ${fixtureFolder}; its parameters ${argKeys[name].join(', ')} need arguments` });
+    }
+  }
+  return { post, skipped };
+}
+
+/** The line the driver prints for a call it does not post: the name and the reason it is not posted. */
+export function skippedLine(name, reason) {
+  return `SKIPPED ${name} (${reason})`;
+}
+
+/** The note line for the recorded calls the driver did not post, or the empty text when there are none. */
+export function noteExtraLine(names) {
+  return names.length > 0 ? `NOTE extra ${names.join(', ')}` : '';
+}
+
+/**
+ * The diagnostic line for a posted call missing from the recording: the reply text with whitespace collapsed to single spaces and cut at
+ * 300 characters; `no reply` when the text is undefined or blank.
+ */
+export function missingDiagLine(name, replyText) {
+  const collapsed = typeof replyText === 'string' ? replyText.replace(/\s+/g, ' ').trim() : '';
+  const shown = collapsed === '' ? 'no reply' : collapsed.slice(0, 300);
+  return `DIAG screens-record-missing ${name}: ${shown}`;
 }

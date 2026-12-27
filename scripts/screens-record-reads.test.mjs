@@ -116,17 +116,17 @@ test('a recording whose names equal the dispatched list in another order has no 
   assert.equal(compareExitCode({ ran: true, comparison, errorText: '' }), 0);
 });
 
-test('a recorded call that was not dispatched is extra: the FAIL line names it and the exit code is 1', () => {
+test('a recorded call that was not dispatched is extra: the line is the ok line, not a FAIL, and the exit code is 0', () => {
   const comparison = dispatchComparison('a\n', JSON.stringify({ a: { ok: true }, b: { ok: true } }));
   assert.deepEqual(comparison.extra, ['b']);
   const line = compareLine(comparison, '');
-  assert.ok(line.startsWith('READ screens-record: FAIL') && line.includes('b'), line);
-  assert.equal(compareExitCode({ ran: true, comparison, errorText: '' }), 1);
+  assert.ok(line.startsWith('READ screens-record: ok'), line);
+  assert.equal(compareExitCode({ ran: true, comparison, errorText: '' }), 0);
 });
 
-test('missing a and extra b give the line READ screens-record: FAIL missing a; extra b', () => {
+test('missing a and extra b give the line READ screens-record: FAIL missing a, the extra name not being a FAIL', () => {
   const comparison = dispatchComparison('a\n', JSON.stringify({ b: { ok: true } }));
-  assert.equal(compareLine(comparison, ''), 'READ screens-record: FAIL missing a; extra b');
+  assert.equal(compareLine(comparison, ''), 'READ screens-record: FAIL missing a');
 });
 
 test('an error text gives the replay failed line whatever the names, and the exit code is 1', () => {
@@ -229,4 +229,112 @@ test('the reads module exports none of the eight replaced names', () => {
   for (const name of ['MANAGER_ONLY_CALLS', 'expectedRecordedCalls', 'maxExpectedCalls', 'expectedCalls', 'replayEnvironment', 'REPLAY_COMMAND_QUERY', 'replayLine', 'recordExitCode']) {
     assert.equal(new RegExp(`\\b${name}\\b`).test(MODULE()), false, `the reads module does not name ${name}`);
   }
+});
+
+const FIXTURE_A = JSON.stringify({ calls: {
+  getDashboard: { answer: {} },
+  seatsView: { topKeys: ['a'] },
+  listRows: { rowKeys: ['x'], shape: 'array of rows' },
+  updateSettings: { inputs: { a: 1 } },
+} });
+const FIXTURE_B = JSON.stringify({ calls: {
+  getDashboard: { answer: {} },
+  x: { rowKeys: ['y'], shape: 'object' },
+} });
+
+const STUDIO_PATH = '/tmp/studio-answers.json';
+const R10 = ['addProject', 'answerEditorUpdate', 'brainConnect', 'brainProbe', 'conversationModels', 'discoverWorkspaceProjects', 'experienceVerb', 'fieldSetSilence', 'getServicesInventory', 'importWorkspaceProjects', 'permissionsView', 'renameProject', 'renameWorkspace', 'savePermissions', 'scanFolderForProjects', 'seatChange', 'seatConfigApply', 'seatConfigSave', 'setProjectWorkspace', 'setWorkspaceDebuggable', 'setWorkspaceMaxHeap', 'setWorkspacePlansFolder', 'startRuntime', 'updateSettings'];
+
+test('C5d f1c: callsToPost of updateSettings, getDashboard and deleteWorkspace (studio skipped) posts the first two in file order and skips deleteWorkspace with the studio path and its line', () => {
+  const studio = ['{', '  "updateSettings": {},', '  "getDashboard": {},', '  "deleteWorkspace": { "skipped": "studio" }', '}'].join('\n');
+  const fixtureU = JSON.stringify({ calls: { updateSettings: { inputs: { input: { theme: 'dark' } } } } });
+  const fixtureG = JSON.stringify({ calls: { getDashboard: { answer: {} } } });
+  const result = reads.callsToPost(studio, STUDIO_PATH, [fixtureU, fixtureG], '/fx', { updateSettings: ['input'] });
+  assert.deepEqual(result.post, ['updateSettings', 'getDashboard']);
+  assert.deepEqual(result.skipped.map((entry) => entry.name), ['deleteWorkspace']);
+  assert.equal(result.skipped[0].reason, `the studio answers file marks it skipped (${STUDIO_PATH}:4)`);
+});
+
+test('C5d f1c: argsFromFixtures gives updateSettings its one input and seatChange its seat and change, in key order', () => {
+  const fixtureU = JSON.stringify({ calls: { updateSettings: { inputs: { input: { theme: 'dark' } } } } });
+  const fixtureS = JSON.stringify({ calls: { seatChange: { inputs: { change: { x: 1 }, seat: 'architect' } } } });
+  assert.deepEqual(reads.argsFromFixtures('updateSettings', [fixtureU], { updateSettings: ['input'] }), [{ theme: 'dark' }]);
+  assert.deepEqual(reads.argsFromFixtures('seatChange', [fixtureS], { seatChange: ['seat', 'change'] }), ['architect', { x: 1 }]);
+});
+
+test('C5d f1c: callsToPost posts all 24 R10 names in studio order when a sample fixture holds each one inputs-only, and skips none', () => {
+  const studio = JSON.stringify(Object.fromEntries(R10.map((name) => [name, {}])));
+  const fixture = JSON.stringify({ calls: Object.fromEntries(R10.map((name) => [name, { inputs: {} }])) });
+  const result = reads.callsToPost(studio, STUDIO_PATH, [fixture], '/fx', { seatChange: ['seat', 'change'] });
+  assert.deepEqual(result.post, R10);
+  assert.deepEqual(result.skipped, []);
+});
+
+test('C5d f1c: a name no fixture holds that has parameters is skipped naming the folder and the keys; a name with no fixture and no parameters is posted with no arguments', () => {
+  const studio = JSON.stringify({ ghostWithKeys: {}, ghostNoKeys: {} });
+  const result = reads.callsToPost(studio, STUDIO_PATH, [], '/fx/sample', { ghostWithKeys: ['a', 'b'] });
+  assert.deepEqual(result.post, ['ghostNoKeys']);
+  assert.deepEqual(result.skipped, [{ name: 'ghostWithKeys', reason: 'no entry for ghostWithKeys in any fixture file of /fx/sample; its parameters a, b need arguments' }]);
+  assert.deepEqual(reads.argsFromFixtures('ghostNoKeys', [], {}), []);
+});
+
+test('C5d f1c: skippedLine of x and why is SKIPPED x (why); noteExtraLine of two names and of none give the note and the empty text', () => {
+  assert.equal(reads.skippedLine('x', 'why'), 'SKIPPED x (why)');
+  assert.equal(reads.noteExtraLine(['editorTheme', 'startupProblem']), 'NOTE extra editorTheme, startupProblem');
+  assert.equal(reads.noteExtraLine([]), '');
+});
+
+test('C5d f1: missingDiagLine gives no reply for undefined and for blank text, collapses whitespace, and cuts a 400-character text at 300', () => {
+  assert.equal(reads.missingDiagLine('x', undefined), 'DIAG screens-record-missing x: no reply');
+  assert.equal(reads.missingDiagLine('x', '   '), 'DIAG screens-record-missing x: no reply');
+  assert.equal(reads.missingDiagLine('x', 'a \n  b'), 'DIAG screens-record-missing x: a b');
+  assert.equal(reads.missingDiagLine('x', 'y'.repeat(400)), `DIAG screens-record-missing x: ${'y'.repeat(300)}`);
+});
+
+test('C5d f1: compareLine of a comparison whose only difference is extra editorTheme and startupProblem is not a FAIL line, and its exit code is 0', () => {
+  const comparison = reads.dispatchComparison('a\n', JSON.stringify({ a: { ok: true }, editorTheme: { ok: true }, startupProblem: { ok: true } }));
+  const line = reads.compareLine(comparison, '');
+  assert.ok(line.startsWith('READ screens-record: ok'), line);
+  assert.equal(reads.compareExitCode({ ran: true, comparison, errorText: '' }), 0);
+});
+
+test('C5d f1c: the driver names callsToPost, skippedLine, noteExtraLine, missingDiagLine and callMs, and holds replayMs: 30000, quietMs: 10000 and callMs: 4000, but no replayMs: 90000', () => {
+  const text = DRIVER();
+  for (const name of ['callsToPost', 'skippedLine', 'noteExtraLine', 'missingDiagLine', 'callMs']) {
+    assert.ok(text.includes(name), `the driver names ${name}`);
+  }
+  assert.ok(text.includes('replayMs: 30000'), 'replayMs: 30000');
+  assert.ok(text.includes('quietMs: 10000'), 'quietMs: 10000');
+  assert.ok(text.includes('callMs: 4000'), 'callMs: 4000');
+  assert.equal(text.includes('replayMs: 90000'), false, 'no replayMs: 90000');
+});
+
+test('C5d f1c: the posting loop awaits the reply per call: awaitReply( stands after callMessage( and before dispatched.push in the loop body', () => {
+  const text = DRIVER();
+  const start = text.indexOf('for (const [index, name] of names.entries()) {');
+  const end = text.indexOf('dispatched.push(name);', start);
+  assert.ok(start !== -1 && end !== -1, 'the posting loop');
+  const body = text.slice(start, end);
+  const post = body.indexOf('callMessage(');
+  const wait = body.indexOf('await awaitReply(');
+  assert.ok(post !== -1 && wait > post, `callMessage at ${post}, awaitReply at ${wait}`);
+});
+
+test('C5d f1: the driver still names callMessage and callEnvelopeId and writes dispatched.txt', () => {
+  const text = DRIVER();
+  for (const name of ['callMessage', 'callEnvelopeId', 'dispatched.txt']) {
+    assert.ok(text.includes(name), `the driver names ${name}`);
+  }
+});
+
+test('C5d f1c: the worst-case row sum screensMs + loadMs + 55 x callMs + replayMs, parsed from the driver, is 288000, and with the fixed startMs and settleMs stays under 300000', () => {
+  const text = DRIVER();
+  const value = (key) => {
+    const match = new RegExp(`${key}:\\s*(\\d+)`).exec(text);
+    assert.ok(match, `the driver holds ${key}`);
+    return Number(match[1]);
+  };
+  const worst = value('screensMs') + value('loadMs') + 55 * value('callMs') + value('replayMs');
+  assert.equal(worst, 288000);
+  assert.ok(worst + value('startMs') + value('settleMs') < 300000, `worst ${worst}`);
 });
