@@ -380,3 +380,80 @@ test('the window driver names the readers and the app helpers, and the environme
     assert.ok(text.includes(name), `the driver does not name ${name}`);
   }
 });
+
+// C5g f2b: the engine's answer to workspace/symbol for the created project, read over the LSP bytes of the bridge.
+const APP_SYMBOL = { name: 'App', location: { uri: 'file:///tmp/28l-java-maven/created/demo-maven/src/main/java/demo/App.java' } };
+
+test('C5g f2b: lspRequestBytes writes an ASCII header with the byte length of the body, and a body with id, method and params', () => {
+  const bytes = maven.lspRequestBytes(7, 'workspace/symbol', { query: 'App' });
+  const text = bytes.toString('utf8');
+  const headerEnd = text.indexOf('\r\n\r\n');
+  assert.ok(headerEnd > 0, 'no header end');
+  const header = text.slice(0, headerEnd);
+  assert.match(header, /^Content-Length: \d+$/);
+  const body = bytes.subarray(headerEnd + 4);
+  assert.equal(Number(header.split(': ')[1]), body.length);
+  assert.deepEqual(JSON.parse(body.toString('utf8')), { jsonrpc: '2.0', id: 7, method: 'workspace/symbol', params: { query: 'App' } });
+});
+
+test('C5g f2b: lspNotificationBytes writes a body with no id', () => {
+  const bytes = maven.lspNotificationBytes('initialized', {});
+  const text = bytes.toString('utf8');
+  const body = JSON.parse(text.slice(text.indexOf('\r\n\r\n') + 4));
+  assert.equal(body.method, 'initialized');
+  assert.equal('id' in body, false, 'the notification has an id');
+});
+
+test('C5g f2b: lspAnswerOf returns the result of the frame asked for, undefined for a missing id, and ignores a cut last frame', () => {
+  const frame = (id, result) => {
+    const body = JSON.stringify({ jsonrpc: '2.0', id, result });
+    return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+  };
+  const cut = frame(3, [{ name: 'x' }]).slice(0, 30);
+  const stdout = frame(1, { capabilities: {} }) + frame(2, [APP_SYMBOL]) + cut;
+  assert.deepEqual(maven.lspAnswerOf(stdout, 2), [APP_SYMBOL]);
+  assert.deepEqual(maven.lspAnswerOf(stdout, 1), { capabilities: {} });
+  assert.equal(maven.lspAnswerOf(stdout, 9), undefined);
+  assert.equal(maven.lspAnswerOf(stdout, 3), undefined, 'the cut frame answered');
+});
+
+test('C5g f2b: mavenEngineAnswerReading is ok when the symbols hold App under the created project folder', () => {
+  assert.equal(
+    maven.mavenEngineAnswerReading({ symbols: [APP_SYMBOL], projectName: 'demo-maven' }),
+    'READ java-maven-engine-answer: ok App file:///tmp/28l-java-maven/created/demo-maven/src/main/java/demo/App.java',
+  );
+});
+
+test('C5g f2b: mavenEngineAnswerReading is FAIL when App lies under another folder', () => {
+  const other = { name: 'App', location: { uri: 'file:///tmp/other/src/main/java/demo/App.java' } };
+  const line = maven.mavenEngineAnswerReading({ symbols: [other], projectName: 'demo-maven' });
+  assert.ok(line.startsWith('READ java-maven-engine-answer: FAIL'), line);
+});
+
+test('C5g f2b: mavenEngineAnswerReading of an empty answer is FAIL and names 0 symbols', () => {
+  const line = maven.mavenEngineAnswerReading({ symbols: [], projectName: 'demo-maven' });
+  assert.ok(line.startsWith('READ java-maven-engine-answer: FAIL') && line.includes('0 symbols'), line);
+});
+
+test('C5g f2b: mavenEngineAnswerReading of no answer is FAIL and says there is no answer', () => {
+  const line = maven.mavenEngineAnswerReading({ symbols: undefined, projectName: 'demo-maven' });
+  assert.ok(line.startsWith('READ java-maven-engine-answer: FAIL') && line.includes('no answer'), line);
+});
+
+test('C5g f2b: the driver starts the bridge, sends initialize, initialized and workspace/symbol, and names the engine-answer reading', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  for (const name of ['lspRequestBytes', 'lspNotificationBytes', 'lspAnswerOf', 'mavenEngineAnswerReading', 'workspace/symbol', 'engineAnswerMs']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test('C5g f2b: the driver writes rootUri from PROJECT_NAME', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  const line = text.split('\n').find((l) => l.includes('rootUri'));
+  assert.ok(line !== undefined && line.includes('PROJECT_NAME'), `the rootUri line does not use PROJECT_NAME: ${line}`);
+});
+
+test('C5g f2b: the driver prints no line with the serve key', () => {
+  const text = readFileSync(join(here, 'java-maven-check.mjs'), 'utf8');
+  assert.equal(/(console\.log|say)\([^)]*engineToken/.test(text), false, 'a print names engineToken');
+});

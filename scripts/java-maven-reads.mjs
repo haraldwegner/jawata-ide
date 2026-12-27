@@ -233,3 +233,85 @@ export function mavenLoadsReading({ processList, engineJar, pageText, appLog }) 
   if (failedLine !== undefined) return verdict(`the app log has "${failedLine.trim().slice(0, 160)}"`);
   return verdict(null);
 }
+
+/**
+ * The bytes of one LSP request: the header `Content-Length: <byte length of the body>` and a blank line, then the JSON-RPC body with
+ * the id, the method and the params. Written to the engine bridge's stdin.
+ *
+ * @param {number} id the request id
+ * @param {string} method the LSP method
+ * @param {unknown} params the method's params
+ * @returns {Buffer} the header and the body
+ */
+export function lspRequestBytes(id, method, params) {
+  return lspFrame({ jsonrpc: '2.0', id, method, params });
+}
+
+/** The header and the body of one LSP frame, the body as JSON in UTF-8. */
+function lspFrame(message) {
+  const body = Buffer.from(JSON.stringify(message), 'utf8');
+  return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii'), body]);
+}
+
+/**
+ * The bytes of one LSP notification: the same frame as lspRequestBytes, its body with no id.
+ *
+ * @param {string} method the LSP method
+ * @param {unknown} params the method's params
+ * @returns {Buffer} the header and the body
+ */
+export function lspNotificationBytes(method, params) {
+  return lspFrame({ jsonrpc: '2.0', method, params });
+}
+
+/**
+ * The result of the LSP frame whose id is `id` in the text the bridge wrote to its stdout. Frames follow each other, each with a
+ * `Content-Length` header; an incomplete last frame is ignored. Undefined when no complete frame has that id.
+ *
+ * @param {string | Buffer} stdoutText the bridge's stdout
+ * @param {number} id the request id asked for
+ * @returns {unknown} the frame's result, or undefined
+ */
+export function lspAnswerOf(stdoutText, id) {
+  const bytes = Buffer.isBuffer(stdoutText) ? stdoutText : Buffer.from(stdoutText, 'utf8');
+  let position = 0;
+  while (position < bytes.length) {
+    const headerEnd = bytes.indexOf('\r\n\r\n', position, 'ascii');
+    if (headerEnd === -1) break;
+    const lengthMatch = /Content-Length:\s*(\d+)/i.exec(bytes.subarray(position, headerEnd).toString('ascii'));
+    if (lengthMatch === null) break;
+    const start = headerEnd + 4;
+    const end = start + Number(lengthMatch[1]);
+    if (end > bytes.length) break;
+    let message = null;
+    try {
+      message = JSON.parse(bytes.subarray(start, end).toString('utf8'));
+    } catch {
+      message = null;
+    }
+    if (message !== null && message.id === id) return message.result;
+    position = end;
+  }
+  return undefined;
+}
+
+/**
+ * The READ line of the engine's workspace/symbol answer for the created project: ok when the symbols hold one named App (or whose
+ * name contains App) whose location uri contains `/<projectName>/`; else FAIL naming that there is no answer, or the number of symbols
+ * the engine returned and the first name, cut to 160 characters.
+ *
+ * @param {{ symbols: unknown, projectName: string }} input the symbols of the answer (null or undefined when there is none)
+ * @returns {string} the READ line
+ */
+export function mavenEngineAnswerReading({ symbols, projectName }) {
+  if (!Array.isArray(symbols)) {
+    return 'READ java-maven-engine-answer: FAIL no answer from the engine to workspace/symbol';
+  }
+  const found = symbols.find((symbol) => typeof symbol?.name === 'string' && symbol.name.includes('App')
+    && typeof symbol.location?.uri === 'string' && symbol.location.uri.includes(`/${projectName}/`));
+  if (found !== undefined) {
+    return `READ java-maven-engine-answer: ok ${found.name} ${found.location.uri}`;
+  }
+  const first = String(symbols[0]?.name ?? 'none').slice(0, 160);
+  return `READ java-maven-engine-answer: FAIL the engine answered ${symbols.length} symbols, the first is ${first}, none is App under /${projectName}/`;
+}

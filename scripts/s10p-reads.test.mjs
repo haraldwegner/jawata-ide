@@ -249,9 +249,9 @@ test('C5g f1: SERVED_SEAT_NAMES is pm, developer and tester', () => {
   assert.deepEqual(served.SERVED_SEAT_NAMES, ['pm', 'developer', 'tester']);
 });
 
-test('C5g f1: the window driver names S10P_SERVED, doorFileReading, serveReading, SERVED_SEAT_NAMES, servedRefusalLine and studio-door.json', () => {
+test('C5g f1: the window driver names S10P_SERVED, doorFileReading, serveReading, seatNamesReading, doorCall, servedRefusalLine and studio-door.json', () => {
   const text = DRIVER_TEXT();
-  for (const name of ['S10P_SERVED', 'doorFileReading', 'serveReading', 'SERVED_SEAT_NAMES', 'servedRefusalLine', 'studio-door.json']) {
+  for (const name of ['S10P_SERVED', 'doorFileReading', 'serveReading', 'seatNamesReading', 'doorCall', 'servedRefusalLine', 'studio-door.json']) {
     assert.ok(text.includes(name), `the driver does not name ${name}`);
   }
 });
@@ -272,4 +272,88 @@ test('the window driver prints the tab labels and the stand-in pid when the Seat
   const text = readFileSync(join(here, 's10p-check.mjs'), 'utf8');
   assert.ok(text.includes('DIAG tab-labels'), 'the driver does not print DIAG tab-labels');
   assert.ok(text.includes('DIAG standin-pid'), 'the driver does not print DIAG standin-pid');
+});
+
+// C5g f1b: the real engine's seats read through the studio door, and one brain change the engine refuses.
+const SEAT_VIEW = { seats: [{ name: 'pm', brain: 'claude-code' }, { name: 'developer', brain: 'claude-code' }] };
+const REFUSED_TEXT = "brain 'c5g-no-such-brain' is not offered by the registry (known: claude-code)";
+
+test('C5g f1b: seatNamesReading of two seats is ok with their names', () => {
+  const r = served.seatNamesReading({ seats: [{ name: 'pm' }, { name: 'developer' }] });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.names, ['pm', 'developer']);
+});
+
+test('C5g f1b: seatNamesReading of an empty seat array is not ok', () => {
+  assert.equal(served.seatNamesReading({ seats: [] }).ok, false);
+});
+
+test('C5g f1b: seatNamesReading of null is not ok', () => {
+  assert.equal(served.seatNamesReading(null).ok, false);
+});
+
+test('C5g f1b: seatBrainOf gives the seat brain, or an empty text for an unknown seat', () => {
+  assert.equal(served.seatBrainOf(SEAT_VIEW, 'pm'), 'claude-code');
+  assert.equal(served.seatBrainOf(SEAT_VIEW, 'nobody'), '');
+});
+
+test('C5g f1b: unlistedBrainName is c5g-no-such-brain for a view with other brains', () => {
+  assert.equal(served.unlistedBrainName(SEAT_VIEW), 'c5g-no-such-brain');
+});
+
+test('C5g f1b: brainChangeBody parses to the named seatChange arguments', () => {
+  assert.deepEqual(JSON.parse(served.brainChangeBody('pm', 'c5g-no-such-brain')), {
+    seat: 'pm',
+    change: { setting: 'brain', brain: 'c5g-no-such-brain', model: null },
+  });
+});
+
+test('C5g f1b: engineRefusalReading with the engine reason and the brain not stored reads ok with that text', () => {
+  assert.equal(
+    served.engineRefusalReading({ doorReply: { status: 200, ok: undefined, err: REFUSED_TEXT }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] }),
+    `READ seats-engine-refusal: ok ${REFUSED_TEXT}`,
+  );
+});
+
+test('C5g f1b: engineRefusalReading names the studio own refusal as FAIL', () => {
+  const line = served.engineRefusalReading({ doorReply: { status: 200, err: "'c5g-no-such-brain' is not a brain a hire can start (known: claude-code)" }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] });
+  assert.match(line, /^READ seats-engine-refusal: FAIL /);
+  assert.ok(line.includes('studio'), line);
+});
+
+test('C5g f1b: engineRefusalReading with ok present reads FAIL, the engine accepted it', () => {
+  assert.match(served.engineRefusalReading({ doorReply: { status: 200, ok: {}, err: REFUSED_TEXT }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
+});
+
+test('C5g f1b: engineRefusalReading with the brain stored reads FAIL', () => {
+  assert.match(served.engineRefusalReading({ doorReply: { status: 200, err: REFUSED_TEXT }, brainAfter: 'c5g-no-such-brain', brainName: 'c5g-no-such-brain', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
+});
+
+test('C5g f1b: engineRefusalReading when the engine does not answer reads FAIL', () => {
+  assert.match(served.engineRefusalReading({ doorReply: { status: 200, err: 'the engine does not answer' }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
+});
+
+test('C5g f1b: engineRefusalReading with status 401 reads FAIL', () => {
+  assert.match(served.engineRefusalReading({ doorReply: { status: 401, err: REFUSED_TEXT }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: [] }), /^READ seats-engine-refusal: FAIL /);
+});
+
+test('C5g f1b: engineRefusalReading shows a secret inside the err as <redacted>', () => {
+  const line = served.engineRefusalReading({ doorReply: { status: 200, err: `${REFUSED_TEXT} key=sekret-value` }, brainAfter: 'claude-code', brainName: 'c5g-no-such-brain', secrets: ['sekret-value'] });
+  assert.equal(line.includes('sekret-value'), false, line);
+  assert.ok(line.includes('<redacted>'), line);
+});
+
+test('C5g f1b: the window driver names seatNamesReading, doorCall, engineRefusalReading, brainChangeBody, unlistedBrainName and seatChange', () => {
+  const text = DRIVER_TEXT();
+  for (const name of ['seatNamesReading', 'doorCall', 'engineRefusalReading', 'brainChangeBody', 'unlistedBrainName', 'seatChange']) {
+    assert.ok(text.includes(name), `the driver does not name ${name}`);
+  }
+});
+
+test('C5g f1b: the window driver no longer passes SERVED_SEAT_NAMES to seatsListReading', () => {
+  assert.equal(DRIVER_TEXT().includes('SERVED ? SERVED_SEAT_NAMES'), false, 'the driver still takes the seat names from SERVED_SEAT_NAMES');
+});
+
+test('C5g f1b: the window driver prints the NOTE seats-engine-refusal line', () => {
+  assert.ok(DRIVER_TEXT().includes('NOTE seats-engine-refusal is a direct studio door call (seatChange, brain set, with a brain the engine does not list), not a page action'));
 });

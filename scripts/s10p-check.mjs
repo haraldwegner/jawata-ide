@@ -33,7 +33,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_VIEW_HEADER, SCREENS_VIEW_QUERY } from './screens-reads.mjs';
 import { answersFor, REFUSAL_REASON } from './s10p-standin.mjs';
-import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, SERVED_SEAT_NAMES, doorFileReading, servedRefusalLine } from './s10p-reads.mjs';
+import { seatsListReading, seatRefusedReading, notBuiltLine, adapterReading, seatSwitchDiag, collapsed, SEAT_CHECKBOX_SELECTOR, standInReadiness, seatsTabReading, doorFileReading, servedRefusalLine, seatNamesReading, seatBrainOf, unlistedBrainName, brainChangeBody, engineRefusalReading } from './s10p-reads.mjs';
 import { serveReading } from './java-real-reads.mjs';
 import { frameHolding } from './wizard-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
@@ -49,7 +49,7 @@ const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const STAND_IN = join(ROOT, 'scripts', 's10p-standin.mjs');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000, standInMs: 30000, seatsMs: 20000 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, screensMs: 30000, pollMs: 500, switchMs: 10000, standInMs: 30000, seatsMs: 20000, doorMs: 15000 };
 const SERVE_JSON = '/tmp/c4-live/serve.json';
 const SERVED = process.env.S10P_SERVED === '1';
 const TAB_SELECTOR = 'button.tab';
@@ -63,6 +63,38 @@ const PROFILER_BUILT = false;
 const ADAPTER_BUILT = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The studio door of the served run: { url, key } from the serve file, set in main; its key is never printed.
+let DOOR = null;
+
+/**
+ * One call of the studio door: POST <doorUrl>/call/<name> with the key as a bearer token and the named arguments as JSON.
+ * Answers { status, ok, err }; a body that is not JSON gives err as the body text cut to 200 characters.
+ *
+ * @param {string} name
+ * @param {string} bodyText
+ * @returns {Promise<{ status: number, ok: unknown, err: unknown }>}
+ */
+async function doorCall(name, bodyText) {
+  try {
+    const response = await fetch(`${DOOR.url}/call/${name}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${DOOR.key}`, 'Content-Type': 'application/json' },
+      body: bodyText,
+      signal: AbortSignal.timeout(WAIT.doorMs),
+    });
+    const text = await response.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { status: response.status, ok: undefined, err: text.slice(0, 200) };
+    }
+    return { status: response.status, ok: parsed.ok, err: parsed.err };
+  } catch (error) {
+    return { status: 0, ok: undefined, err: String(error.message).slice(0, 200) };
+  }
+}
 
 async function debugPortAnswers() {
   try {
@@ -135,6 +167,7 @@ async function main() {
       return 2;
     }
     doorText = door.text;
+    DOOR = JSON.parse(doorText);
   }
   let puppeteer;
   try {
@@ -242,13 +275,25 @@ async function main() {
       say(`READ seats-engine-list: FAIL no tab named ${SEATS_TAB}; the tabs are ${JSON.stringify(labels)}`);
       say('READ seats-refused-reason: FAIL no Seats tab');
     } else {
+      // The served run reads the seat list through the studio door before the Seats tab is read (seatsView answers the seats and their brains).
+      let view = null;
+      let namesReading = null;
+      if (SERVED) {
+        const viewReply = await doorCall('seatsView', '{}');
+        view = viewReply.ok;
+        namesReading = seatNamesReading(viewReply.ok);
+      }
       const buttons = await frame.$$(TAB_SELECTOR);
       await buttons[seatsIndex].click();
       await sleep(WAIT.settleMs);
-      const seatNames = SERVED ? SERVED_SEAT_NAMES : answersFor(handoffDir).seatsView.seats.map((seat) => seat.name);
+      const seatNames = SERVED
+        ? (namesReading.ok ? namesReading.names : null)
+        : answersFor(handoffDir).seatsView.seats.map((seat) => seat.name);
       // The seat list may come in after the tab click: the tab text is polled until the seat list reads ok or WAIT.seatsMs has passed.
       const seatsStart = Date.now();
-      let verdict = { done: false };
+      let verdict = seatNames === null
+        ? { done: true, line: `READ seats-engine-list: FAIL the real engine's seat list could not be read through the studio door: ${namesReading.why}` }
+        : { done: false };
       while (!verdict.done) {
         const tabNow = await frameText(frame);
         verdict = seatsTabReading({ tabText: tabNow, seatNames, waitedMs: Date.now() - seatsStart, limitMs: WAIT.seatsMs });
@@ -274,8 +319,22 @@ async function main() {
       // drawn once the seat list has come in, which can be after the tab click.
       if (SERVED) {
         // The served run clicks no seat control: the studio would keep an Enabled change and the engine is not asked (seat_settings.rs lines 687-695).
-        const servedText = await frameText(frame);
-        say(servedRefusalLine({ call: `seatChange { setting: enabled } through the On checkbox of ${SERVED_SEAT_NAMES[0]} (the studio keeps it, the engine is not asked)`, answer: servedText }));
+        // The refusal clause prints the seat list the door really returned: each seat as name=brain.
+        const answerText = seatNames === null ? '(no seat list)' : view.seats.map((seat) => `${seat.name}=${seat.brain}`).join(' ');
+        say(servedRefusalLine({ call: `seatsView through the studio door (no seat control is clicked)`, answer: answerText }));
+        // The studio's own call for a Brain change, made directly through the door with a brain the engine does not list.
+        say('NOTE seats-engine-refusal is a direct studio door call (seatChange, brain set, with a brain the engine does not list), not a page action');
+        if (seatNames === null) {
+          say('READ seats-engine-refusal: FAIL no seat to change: the seat list did not read');
+        } else {
+          const seat = seatNames[0];
+          const brainName = unlistedBrainName(view);
+          const changeReply = await doorCall('seatChange', brainChangeBody(seat, brainName));
+          const viewAfter = await doorCall('seatsView', '{}');
+          const brainAfter = seatBrainOf(viewAfter.ok, seat);
+          const secrets = [DOOR.key, serve.engineToken];
+          say(engineRefusalReading({ doorReply: changeReply, brainAfter, brainName, secrets }));
+        }
       } else {
       const seatName = answersFor(handoffDir).seatsView.seats[0].name;
       let checkbox = null;

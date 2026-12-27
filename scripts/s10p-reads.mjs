@@ -177,3 +177,82 @@ export function servedRefusalLine({ call, answer }) {
  * The seat names of the served run: the seats the real engine is expected to hold, read from the Seats tab in the served mode.
  */
 export const SERVED_SEAT_NAMES = ['pm', 'developer', 'tester'];
+
+/**
+ * The seat names of the door's seatsView answer: ok with the names when `seats` is a non-empty array whose entries all have a string `name`;
+ * else not ok, with why.
+ *
+ * @param {unknown} seatsViewAnswer the `ok` value of the door's seatsView call
+ * @returns {{ ok: true, names: string[] } | { ok: false, why: string }}
+ */
+export function seatNamesReading(seatsViewAnswer) {
+  const seats = seatsViewAnswer !== null && typeof seatsViewAnswer === 'object' ? seatsViewAnswer.seats : undefined;
+  if (!Array.isArray(seats)) return { ok: false, why: 'the answer holds no seats array' };
+  if (seats.length === 0) return { ok: false, why: 'the seats array is empty' };
+  if (!seats.every((seat) => seat !== null && typeof seat === 'object' && typeof seat.name === 'string')) {
+    return { ok: false, why: 'a seat has no string name' };
+  }
+  return { ok: true, names: seats.map((seat) => seat.name) };
+}
+
+/**
+ * The brain the seat is stored with in the seatsView answer, or '' when the seat is not listed or has no string brain.
+ *
+ * @param {unknown} seatsViewAnswer
+ * @param {string} seatName
+ * @returns {string}
+ */
+export function seatBrainOf(seatsViewAnswer, seatName) {
+  const seats = seatsViewAnswer !== null && typeof seatsViewAnswer === 'object' && Array.isArray(seatsViewAnswer.seats) ? seatsViewAnswer.seats : [];
+  const seat = seats.find((entry) => entry !== null && typeof entry === 'object' && entry.name === seatName);
+  return seat !== undefined && typeof seat.brain === 'string' ? seat.brain : '';
+}
+
+/**
+ * A brain name the engine does not list: `c5g-no-such-brain`, or `c5g-no-such-brain-2` when some seat already holds the first.
+ *
+ * @param {unknown} seatsViewAnswer
+ * @returns {string}
+ */
+export function unlistedBrainName(seatsViewAnswer) {
+  const seats = seatsViewAnswer !== null && typeof seatsViewAnswer === 'object' && Array.isArray(seatsViewAnswer.seats) ? seatsViewAnswer.seats : [];
+  const held = seats.some((seat) => seat !== null && typeof seat === 'object' && seat.brain === 'c5g-no-such-brain');
+  return held ? 'c5g-no-such-brain-2' : 'c5g-no-such-brain';
+}
+
+/**
+ * The JSON text of the named arguments of the door's seatChange call: a Brain change to `brainName` for `seatName`.
+ *
+ * @param {string} seatName
+ * @param {string} brainName
+ * @returns {string}
+ */
+export function brainChangeBody(seatName, brainName) {
+  return JSON.stringify({ seat: seatName, change: { setting: 'brain', brain: brainName, model: null } });
+}
+
+/** Failure texts that say the engine could not be reached, not that it refused the brain. */
+const UNREACHED = /does not answer|no resident|unreachable|refused the key|timed out|connection|ECONNREFUSED/i;
+
+/**
+ * The READ line of the engine's refusal of a brain change made through the studio door. ok only when the door answered 200 with an
+ * `err` that is the engine's own (not the studio's `is not a brain a hire can start`, not an unreached engine, not a key refusal), and
+ * the seat's brain was not stored. Each secret is shown as `<redacted>`.
+ *
+ * @param {{ doorReply: { status: number, ok?: unknown, err?: unknown }, brainAfter: string, brainName: string, secrets: string[] }} input
+ * @returns {string}
+ */
+export function engineRefusalReading({ doorReply, brainAfter, brainName, secrets }) {
+  const redact = (text) => secrets.reduce((acc, secret) => (secret ? acc.split(secret).join('<redacted>') : acc), text);
+  const fail = (why) => `READ seats-engine-refusal: FAIL ${redact(why)}`;
+  const reply = doorReply ?? {};
+  if (reply.status === 401) return fail('the door refused the key (status 401)');
+  if (reply.status !== 200) return fail(`the door answered status ${reply.status}`);
+  const err = typeof reply.err === 'string' ? reply.err.replace(/\s+/g, ' ').trim() : '';
+  if (err === '') return fail('the door gave no refusal text');
+  if (err.includes('is not a brain a hire can start')) return fail(`the studio refused it itself, not the engine: ${err}`);
+  if (UNREACHED.test(err)) return fail(`the engine did not answer: ${err}`);
+  if (reply.ok !== undefined) return fail('the engine accepted it: the door answered ok');
+  if (brainAfter === brainName) return fail(`the brain is stored: the seat reads ${brainAfter}`);
+  return `READ seats-engine-refusal: ok ${redact(err.slice(0, 300))}`;
+}

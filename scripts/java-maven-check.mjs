@@ -35,8 +35,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { MAVEN_VIEW_NAMES, CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath, viewWelcomeOffers, openLabelOf, acceptButtonLabelled, emptyFolder, mavenLoadsReading } from './java-maven-reads.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { lspRequestBytes, lspNotificationBytes, lspAnswerOf, mavenEngineAnswerReading, MAVEN_VIEW_NAMES,CREATE_PROJECT_TITLE, WALKTHROUGH_STEP_TITLES, CREATE_PROJECT_FILE, mavenViewsReading, createProjectReading, welcomeOffersReading, removedNoneReading, launchArgumentsWithPlugins, javaProgramPath, pickerAnswerPath, viewWelcomeOffers, openLabelOf, acceptButtonLabelled, emptyFolder, mavenLoadsReading } from './java-maven-reads.mjs';
 import { serveReading, realServerSettings } from './java-real-reads.mjs';
 import { uxLaunchEnvironment } from './ux-reads.mjs';
 import { commentsLaunchArguments, readDialogs, readDialogButtons, dialogAction, pathFieldIn, dialogClosed } from './comments-reads.mjs';
@@ -56,7 +56,7 @@ const DEBUG_PORT = 9349;
 const DEBUG_URL = `http://127.0.0.1:${DEBUG_PORT}`;
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron');
-const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, paletteMs: 15000, pollMs: 500, docMs: 15000, dialogMs: 1500, portFreeMs: 30000, welcomeMs: 15000, loadsMs: 8000 };
+const WAIT = { debugPortMs: 120000, shellMs: 120000, startMs: 3000, settleMs: 800, paletteMs: 15000, pollMs: 500, docMs: 15000, dialogMs: 1500, portFreeMs: 30000, welcomeMs: 15000, loadsMs: 8000, engineAnswerMs: 15000 };
 // The built extension (the file the app loads: its openLabel of the create command) and the manifest of jawata-java (its empty-state texts).
 const BUILT_EXTENSION = join(ROOT, 'plugins', 'jawata-java', 'extension', 'dist', 'extension.js');
 const MANIFEST = join(ROOT, 'plugins', 'jawata-java', 'extension', 'package.json');
@@ -140,6 +140,35 @@ async function openFolderInPopUp(page, parent) {
   }, `the accept button ${label} of the folder pop-up`);
   await page.mouse.click(accept.x, accept.y);
   await waitStep(async () => dialogClosed(await readDialogs(page)), 'the folder pop-up to close');
+}
+
+/**
+ * The engine's answer to workspace/symbol for the created project: the engine bridge is started as java-real-check starts it (the serve
+ * URL and key in its env, stdin and stdout pipes), sent initialize, initialized and workspace/symbol with query App, and its stdout is
+ * polled for the answer to id 2 for WAIT.engineAnswerMs. The bridge is ended by its child object. Returns the symbols, or undefined.
+ */
+async function engineSymbolsOf({ javaCommand, engineJar, serve, created }) {
+  const bridge = spawn(javaCommand, ['-jar', engineJar, '--lsp'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, JAWATA_URL: serve.engineUrl, JAWATA_KEY: serve.engineToken },
+  });
+  const chunks = [];
+  bridge.stdout.on('data', (chunk) => chunks.push(chunk));
+  bridge.stderr.on('data', () => {});
+  bridge.stdin.on('error', () => {});
+  bridge.stdin.write(lspRequestBytes(1, 'initialize', { processId: null, rootUri: pathToFileURL(`${NEW_FOLDER_PARENT}/${PROJECT_NAME}`).href, capabilities: {} }));
+  bridge.stdin.write(lspNotificationBytes('initialized', {}));
+  bridge.stdin.write(lspRequestBytes(2, 'workspace/symbol', { query: 'App' }));
+  try {
+    const until = Date.now() + WAIT.engineAnswerMs;
+    for (;;) {
+      const answer = lspAnswerOf(Buffer.concat(chunks), 2);
+      if (answer !== undefined || Date.now() > until) return answer;
+      await sleep(WAIT.settleMs);
+    }
+  } finally {
+    bridge.kill();
+  }
 }
 
 /** The text of the Explorer parts and the page body of the window. */
@@ -298,6 +327,10 @@ async function main() {
     const appLog = readFileSync(join(SHOTS, `app-${basename(folders.home)}.log`), 'utf8');
     say(mavenLoadsReading({ processList: loadsList, engineJar, pageText: loadsPage, appLog }));
     await picture(page, 'loads');
+
+    // The engine's answer point: the engine names the created project in its workspace/symbol answer (the bridge started as java-real-check does).
+    const engineSymbols = await engineSymbolsOf({ javaCommand, engineJar, serve, created: `${NEW_FOLDER_PARENT}/${PROJECT_NAME}` });
+    say(mavenEngineAnswerReading({ symbols: engineSymbols, projectName: PROJECT_NAME }));
 
     // The empty-state offers: each view part whose offer is not on the page yet is clicked (a collapsed part draws no offer); the page
     // is read again after each click until the offer shows. The offers are the manifest's viewsWelcome texts.
